@@ -35,7 +35,11 @@ export class Effects {
   private readonly vents: ReefLayout['vents'];
   private ventTimer = 0;
 
-  constructor(layout: ReefLayout) {
+  private readonly behind = new Vector3();
+  private lastPelletCount = -1;
+  private readonly lastCoinCounts = [-1, -1, -1, -1];
+
+  constructor(layout: ReefLayout, shadows = true, lowDetail = false) {
     this.vents = layout.vents;
 
     const pelletMat = new MeshStandardMaterial({ color: '#d9823b', emissive: new Color('#7a2e05'), emissiveIntensity: 0.9, roughness: 0.6 });
@@ -45,9 +49,9 @@ export class Effects {
     this.pellets.frustumCulled = false;
     this.group.add(this.pellets);
 
-    const coinGeo = new CylinderGeometry(1, 1, 0.16, 28);
+    const coinGeo = new CylinderGeometry(1, 1, 0.16, lowDetail ? 14 : 28);
     coinGeo.rotateX(Math.PI / 2);
-    const pearlGeo = new SphereGeometry(0.75, 24, 16);
+    const pearlGeo = new SphereGeometry(0.75, lowDetail ? 12 : 24, lowDetail ? 8 : 16);
     this.coins = COIN_LOOK.map((look, tier) => {
       const mat = new MeshStandardMaterial({
         color: look.color, emissive: new Color(look.emissive), emissiveIntensity: 1.2, metalness: look.metal, roughness: look.rough,
@@ -56,7 +60,7 @@ export class Effects {
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.count = 0;
       mesh.frustumCulled = false;
-      mesh.castShadow = true;
+      mesh.castShadow = shadows;
       this.group.add(mesh);
       return mesh;
     });
@@ -87,7 +91,7 @@ export class Effects {
           gl_FragColor = vec4(uColor * a, a);
         }`,
     });
-    const pulseGeo = new SphereGeometry(1, 48, 24);
+    const pulseGeo = new SphereGeometry(1, lowDetail ? 24 : 48, lowDetail ? 12 : 24);
     for (let i = 0; i < 3; i++) {
       const pm = new Mesh(pulseGeo, this.pulseMat.clone());
       pm.visible = false;
@@ -97,7 +101,7 @@ export class Effects {
     }
 
     // Bubble pool: ring buffer of points.
-    const n = 700;
+    const n = lowDetail ? 220 : 700;
     this.bubblePos = new Float32Array(n * 3).fill(-999);
     this.bubbleLife = new Float32Array(n);
     this.bubbleVel = new Float32Array(n);
@@ -158,9 +162,10 @@ export class Effects {
         }`,
     });
     const rng = createRng(404);
-    const bellGeo = new SphereGeometry(0.7, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const bellGeo = new SphereGeometry(0.7, lowDetail ? 14 : 28, lowDetail ? 8 : 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
     const hues = ['#ff8fe0', '#8fd9ff', '#c7a2ff', '#ffc27a'];
-    for (let i = 0; i < 9; i++) {
+    const jellyCount = lowDetail ? 5 : 9;
+    for (let i = 0; i < jellyCount; i++) {
       const root = new Group();
       const mat = this.jellyMat.clone();
       mat.uniforms.uNight = globalUniforms.uNight;
@@ -222,7 +227,10 @@ export class Effects {
       this.pellets.setMatrixAt(i, d.matrix);
     }
     this.pellets.count = pc;
-    this.pellets.instanceMatrix.needsUpdate = true;
+    if (pc > 0 || this.lastPelletCount !== 0) {
+      this.pellets.instanceMatrix.needsUpdate = true;
+    }
+    this.lastPelletCount = pc;
 
     // Coins, grouped by metal
     const counts = [0, 0, 0, 0];
@@ -241,7 +249,10 @@ export class Effects {
     }
     this.coins.forEach((m, t) => {
       m.count = counts[t];
-      m.instanceMatrix.needsUpdate = true;
+      if (counts[t] > 0 || this.lastCoinCounts[t] !== 0) {
+        m.instanceMatrix.needsUpdate = true;
+      }
+      this.lastCoinCounts[t] = counts[t];
     });
 
     // Sonar shells
@@ -258,9 +269,9 @@ export class Effects {
     const sub = sim.sub;
     const speed = sub.vel.length();
     const wash = speed * (sub.boosting ? 14 : 5) * dt;
-    const behind = new Vector3(Math.sin(sub.heading), 0, Math.cos(sub.heading)).multiplyScalar(1.9);
+    this.behind.set(Math.sin(sub.heading) * 1.9, 0, Math.cos(sub.heading) * 1.9);
     for (let k = 0; k < Math.floor(wash + Math.random()); k++) {
-      this.spawnBubble(sub.pos.x + behind.x + (Math.random() - 0.5) * 0.5, sub.pos.y + (Math.random() - 0.5) * 0.5, sub.pos.z + behind.z + (Math.random() - 0.5) * 0.5, 1 + Math.random() * 1.5);
+      this.spawnBubble(sub.pos.x + this.behind.x + (Math.random() - 0.5) * 0.5, sub.pos.y + (Math.random() - 0.5) * 0.5, sub.pos.z + this.behind.z + (Math.random() - 0.5) * 0.5, 1 + Math.random() * 1.5);
     }
     this.ventTimer -= dt;
     if (this.ventTimer <= 0) {

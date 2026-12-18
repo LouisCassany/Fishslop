@@ -214,6 +214,8 @@ export class FishRenderer {
   private readonly s = new Vector3();
   private frame = 0;
 
+  private readonly counts = new Map<string, number>();
+
   constructor(shadows: boolean) {
     for (const sp of SPECIES) {
       const cap = sp.id === 'veilfin' ? 1 : FISH.maxResidents;
@@ -223,23 +225,25 @@ export class FishRenderer {
     }
   }
 
+  private addFish(f: Fish, dt: number): void {
+    const batch = this.batches.get(f.species);
+    if (!batch) return;
+    const i = this.counts.get(f.species) ?? 0;
+    this.counts.set(f.species, i + 1);
+    const pose = this.pose(f, dt);
+    const scale = f.species === 'veilfin' ? 1 : scaleForGrowth(f.growth) * (1 + Math.exp(-f.ateAgo * 6) * 0.06);
+    this.s.setScalar(scale);
+    this.m.compose(f.pos, pose.q, this.s);
+    const speed = f.vel.length() / batch.species.speed;
+    batch.write(i, this.m, f, Math.min(1.6, speed));
+  }
+
   update(fish: readonly Fish[], veilfin: Fish | null, veilfinAlpha: number, dt: number): void {
     this.frame++;
-    const counts = new Map<string, number>();
-    const all = veilfin ? [...fish, veilfin] : fish;
-    for (const f of all) {
-      const batch = this.batches.get(f.species);
-      if (!batch) continue;
-      const i = counts.get(f.species) ?? 0;
-      counts.set(f.species, i + 1);
-      const pose = this.pose(f, dt);
-      const scale = f.species === 'veilfin' ? 1 : scaleForGrowth(f.growth) * (1 + Math.exp(-f.ateAgo * 6) * 0.06);
-      this.s.setScalar(scale);
-      this.m.compose(f.pos, pose.q, this.s);
-      const speed = f.vel.length() / batch.species.speed;
-      batch.write(i, this.m, f, Math.min(1.6, speed));
-    }
-    for (const [id, b] of this.batches) b.commit(counts.get(id) ?? 0);
+    this.counts.clear();
+    for (let k = 0; k < fish.length; k++) this.addFish(fish[k], dt);
+    if (veilfin) this.addFish(veilfin, dt);
+    for (const [id, b] of this.batches) b.commit(this.counts.get(id) ?? 0);
     const vb = this.batches.get('veilfin');
     if (vb) vb.material.opacity = veilfinAlpha;
     // Forget poses of fish that no longer exist (every ~2 s).

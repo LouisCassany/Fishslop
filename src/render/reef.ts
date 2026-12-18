@@ -41,9 +41,9 @@ function merge(parts: BufferGeometry[]): BufferGeometry {
   return g;
 }
 
-function rockGeometry(seed: number): BufferGeometry {
+function rockGeometry(seed: number, lowDetail: boolean): BufferGeometry {
   // Welded so the displaced surface shades smoothly instead of faceting.
-  const g = mergeVertices(new IcosahedronGeometry(1, 5).deleteAttribute('normal').deleteAttribute('uv'));
+  const g = mergeVertices(new IcosahedronGeometry(1, lowDetail ? 2 : 4).deleteAttribute('normal').deleteAttribute('uv'));
   const noise = createNoise2D(seed);
   const pos = g.attributes.position;
   const v = new Vector3();
@@ -71,10 +71,11 @@ function rockGeometry(seed: number): BufferGeometry {
   return g;
 }
 
-function branchCoral(rng: Rng): BufferGeometry {
+function branchCoral(rng: Rng, lowDetail: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
+  const radSegs = lowDetail ? 4 : 6;
   const grow = (base: Vector3, dir: Vector3, len: number, r: number, depth: number) => {
-    const g = new CylinderGeometry(r * 0.7, r, len, 6, 1);
+    const g = new CylinderGeometry(r * 0.7, r, len, radSegs, 1);
     g.translate(0, len / 2, 0);
     const up = new Vector3(0, 1, 0);
     const o = new Object3D();
@@ -85,7 +86,7 @@ function branchCoral(rng: Rng): BufferGeometry {
     parts.push(g);
     const tip = base.clone().addScaledVector(dir.clone().normalize(), len);
     if (depth <= 0) {
-      const cap = new SphereGeometry(r * 0.75, 6, 4);
+      const cap = new SphereGeometry(r * 0.75, lowDetail ? 4 : 6, lowDetail ? 3 : 4);
       cap.translate(tip.x, tip.y, tip.z);
       parts.push(cap);
       return;
@@ -96,12 +97,12 @@ function branchCoral(rng: Rng): BufferGeometry {
       grow(tip, nd, len * range(rng, 0.62, 0.8), r * 0.72, depth - 1);
     }
   };
-  grow(new Vector3(0, 0, 0), new Vector3(0, 1, 0), 0.55, 0.12, 4);
+  grow(new Vector3(0, 0, 0), new Vector3(0, 1, 0), 0.55, 0.12, lowDetail ? 3 : 4);
   return heightUv(merge(parts));
 }
 
-function brainCoral(seed: number): BufferGeometry {
-  const g = new SphereGeometry(0.7, 40, 24, 0, Math.PI * 2, 0, Math.PI * 0.62);
+function brainCoral(seed: number, lowDetail: boolean): BufferGeometry {
+  const g = new SphereGeometry(0.7, lowDetail ? 16 : 40, lowDetail ? 10 : 24, 0, Math.PI * 2, 0, Math.PI * 0.62);
   const noise = createNoise2D(seed);
   const pos = g.attributes.position;
   const v = new Vector3();
@@ -118,13 +119,13 @@ function brainCoral(seed: number): BufferGeometry {
   return heightUv(ensureAttrs(g));
 }
 
-function tubeSponge(rng: Rng): BufferGeometry {
+function tubeSponge(rng: Rng, lowDetail: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
-  const n = Math.floor(range(rng, 3, 6));
+  const n = Math.floor(range(rng, 3, lowDetail ? 5 : 6));
   for (let i = 0; i < n; i++) {
     const h = range(rng, 0.6, 1.6);
     const r = range(rng, 0.1, 0.18);
-    const g = new CylinderGeometry(r * 1.15, r, h, 10, 3, true);
+    const g = new CylinderGeometry(r * 1.15, r, h, lowDetail ? 7 : 10, lowDetail ? 1 : 3, true);
     g.translate(range(rng, -0.25, 0.25), h / 2, range(rng, -0.25, 0.25));
     parts.push(g);
   }
@@ -132,17 +133,17 @@ function tubeSponge(rng: Rng): BufferGeometry {
   return heightUv(merge(parts));
 }
 
-function anemone(rng: Rng): BufferGeometry {
+function anemone(rng: Rng, lowDetail: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
-  const base = new CylinderGeometry(0.28, 0.34, 0.25, 12);
+  const base = new CylinderGeometry(0.28, 0.34, 0.25, lowDetail ? 8 : 12);
   base.translate(0, 0.12, 0);
   parts.push(base);
-  const count = 34;
+  const count = lowDetail ? 16 : 34;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + range(rng, -0.1, 0.1);
     const rr = range(rng, 0.05, 0.26);
     const len = range(rng, 0.35, 0.6);
-    const t = new ConeGeometry(0.025, len, 4, 3);
+    const t = new ConeGeometry(0.025, len, 4, lowDetail ? 1 : 3);
     t.translate(0, len / 2, 0);
     const o = new Object3D();
     o.position.set(Math.cos(a) * rr, 0.24, Math.sin(a) * rr);
@@ -154,7 +155,7 @@ function anemone(rng: Rng): BufferGeometry {
   return heightUv(merge(parts));
 }
 
-function plateCoral(rng: Rng): BufferGeometry {
+function plateCoral(rng: Rng, lowDetail: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
   const stem = new CylinderGeometry(0.08, 0.14, 0.5, 6);
   stem.translate(0, 0.25, 0);
@@ -162,22 +163,22 @@ function plateCoral(rng: Rng): BufferGeometry {
   const layers = Math.floor(range(rng, 2, 4));
   for (let i = 0; i < layers; i++) {
     const r = range(rng, 0.5, 0.95) * (1 - i * 0.18);
-    const g = new CylinderGeometry(r, r * 0.8, 0.07, 18);
+    const g = new CylinderGeometry(r, r * 0.8, 0.07, lowDetail ? 10 : 18);
     g.translate(range(rng, -0.15, 0.15), 0.45 + i * 0.28, range(rng, -0.15, 0.15));
     parts.push(g);
   }
   return heightUv(merge(parts));
 }
 
-function fanGeometry(): BufferGeometry {
-  const g = new PlaneGeometry(1.6, 1.6, 6, 6);
+function fanGeometry(lowDetail: boolean): BufferGeometry {
+  const g = new PlaneGeometry(1.6, 1.6, lowDetail ? 2 : 6, lowDetail ? 2 : 6);
   g.translate(0, 0.8, 0);
   return ensureAttrs(g);
 }
 
-function fluteColumn(height: number, radius: number, broken: boolean, rng: Rng): BufferGeometry {
+function fluteColumn(height: number, radius: number, broken: boolean, rng: Rng, lowDetail: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
-  const shaft = new CylinderGeometry(radius * 0.92, radius, height, 28, Math.max(2, Math.round(height)));
+  const shaft = new CylinderGeometry(radius * 0.92, radius, height, lowDetail ? 14 : 28, Math.max(2, Math.round(lowDetail ? height * 0.5 : height)));
   const pos = shaft.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = pos.getY(i);
@@ -226,13 +227,13 @@ export class Reef {
   private readonly crystalMat: MeshStandardMaterial;
   private readonly ruinLight: PointLight;
 
-  constructor(layout: ReefLayout, shadows: boolean) {
+  constructor(layout: ReefLayout, shadows: boolean, lowDetail = false) {
     const rng = createRng(1234);
     const d = new Object3D();
 
     // --- rocks: 4 shapes, instanced
     const rockMat = applyWorldFx(new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: false }));
-    const rockShapes = [0, 1, 2, 3].map((i) => rockGeometry(100 + i));
+    const rockShapes = [0, 1, 2, 3].map((i) => rockGeometry(100 + i, lowDetail));
     rockShapes.forEach((geo, shape) => {
       const mine = layout.rocks.filter((r) => r.seed % 4 === shape);
       if (!mine.length) return;
@@ -258,12 +259,12 @@ export class Reef {
     }
     const fanTex = seaFanTexture();
     const makers: Record<CoralPlacement['kind'], (i: number) => BufferGeometry> = {
-      branch: () => branchCoral(rng),
-      brain: (i) => brainCoral(300 + i),
-      tube: () => tubeSponge(rng),
-      anemone: () => anemone(rng),
-      plate: () => plateCoral(rng),
-      fan: () => fanGeometry(),
+      branch: () => branchCoral(rng, lowDetail),
+      brain: (i) => brainCoral(300 + i, lowDetail),
+      tube: () => tubeSponge(rng, lowDetail),
+      anemone: () => anemone(rng, lowDetail),
+      plate: () => plateCoral(rng, lowDetail),
+      fan: () => fanGeometry(lowDetail),
     };
     const col = new Color();
     for (const [kind, list] of byKind) {
@@ -300,7 +301,7 @@ export class Reef {
     }
 
     // --- kelp forests
-    const kelpGeo = new PlaneGeometry(1.1, 1, 1, 30);
+    const kelpGeo = new PlaneGeometry(1.1, 1, 1, lowDetail ? 8 : 30);
     kelpGeo.translate(0, 0.5, 0);
     const kelpMat = applyWorldFx(
       new MeshStandardMaterial({ color: '#8c9a3a', roughness: 0.7, side: DoubleSide, alphaMap: kelpTexture(), alphaTest: 0.5, emissive: new Color('#1c2a08') }),
@@ -320,9 +321,10 @@ export class Reef {
 
     // --- seagrass tufts
     const blades: BufferGeometry[] = [];
-    for (let b = 0; b < 6; b++) {
+    const bladeCount = lowDetail ? 4 : 6;
+    for (let b = 0; b < bladeCount; b++) {
       const h = range(rng, 0.5, 1.1);
-      const g = new PlaneGeometry(0.07, h, 1, 4);
+      const g = new PlaneGeometry(0.07, h, 1, lowDetail ? 2 : 4);
       const p = g.attributes.position;
       for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * (1 - (p.getY(i) + h / 2) / h * 0.85));
       g.translate(range(rng, -0.2, 0.2), h / 2, range(rng, -0.2, 0.2));
@@ -345,7 +347,7 @@ export class Reef {
     // --- ruins: fluted columns, arch, mosaic plaza, fallen drums
     const stoneMat = applyWorldFx(new MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }));
     for (const c of layout.columns) {
-      const g = stoneColors(fluteColumn(c.height, c.radius, c.broken, rng), 900 + Math.round(c.x));
+      const g = stoneColors(fluteColumn(c.height, c.radius, c.broken, rng, lowDetail), 900 + Math.round(c.x));
       const m = new Mesh(g, stoneMat);
       m.position.set(c.x, c.y, c.z);
       m.rotation.set(Math.cos(c.tiltDir) * c.tilt, 0, Math.sin(c.tiltDir) * c.tilt);
@@ -375,7 +377,7 @@ export class Reef {
     this.group.add(archMesh);
 
     const plaza = new Mesh(
-      new CircleGeometry(11, 64),
+      new CircleGeometry(11, lowDetail ? 28 : 64),
       applyWorldFx(new MeshStandardMaterial({ map: mosaicTexture(), roughness: 0.75 })),
     );
     plaza.rotation.x = -Math.PI / 2;
@@ -384,7 +386,7 @@ export class Reef {
     this.group.add(plaza);
 
     for (let i = 0; i < 5; i++) {
-      const drum = new Mesh(stoneColors(ensureAttrs(new CylinderGeometry(0.8, 0.8, range(rng, 1.4, 2.6), 20)), 50 + i), stoneMat);
+      const drum = new Mesh(stoneColors(ensureAttrs(new CylinderGeometry(0.8, 0.8, range(rng, 1.4, 2.6), lowDetail ? 12 : 20)), 50 + i), stoneMat);
       const ang = range(rng, 0, Math.PI * 2);
       const r = range(rng, 8, 17);
       drum.position.set(a.x + Math.cos(ang) * r, a.y + 1.1, a.z + Math.sin(ang) * r);

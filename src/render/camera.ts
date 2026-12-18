@@ -74,18 +74,25 @@ export class ChaseCamera {
     );
   }
 
-  update(sub: Sub, terrain: Terrain, dt: number, snap = false, xrPresenting = false): void {
+  getWorldPos(out: Vector3): Vector3 {
+    this.rig.updateMatrixWorld();
+    return this.camera.getWorldPosition(out);
+  }
+
+  update(sub: Sub, terrain: Terrain, dt: number, snap = false, xrPresenting = false, levelHorizon = false): void {
     this.subHeading = sub.heading;
     this.idle += dt;
 
     if (this.firstPerson || xrPresenting) {
-      computeCockpitEyeWorld(sub.pos, sub.heading, sub.pitch, sub.bank, this.target);
-      if (snap || xrPresenting || this.gyroActive) {
-        this.rig.position.copy(this.target);
+      const useLevel = levelHorizon || xrPresenting || this.gyroActive;
+      computeCockpitEyeWorld(sub.pos, sub.heading, useLevel ? 0 : sub.pitch, useLevel ? 0 : sub.bank, this.target);
+      // Lock rig directly to the cockpit eye with zero lerp so the console never lags or clips.
+      this.rig.position.copy(this.target);
+      if (useLevel) {
+        this.rig.rotation.set(0, sub.heading, 0, 'YXZ');
       } else {
-        this.rig.position.lerp(this.target, 1 - Math.exp(-dt * 24));
+        this.rig.rotation.set(sub.pitch * 0.4, sub.heading, sub.bank * 0.3, 'YXZ');
       }
-      this.rig.rotation.set(0, sub.heading, 0, 'YXZ');
 
       if (xrPresenting) {
         // WebXR drives this.camera pose directly inside this.rig.
@@ -102,7 +109,7 @@ export class ChaseCamera {
       if (this.idle > 1.2 && moving) {
         this.fpvYaw += (0 - this.fpvYaw) * Math.min(1, dt * 1.8);
       }
-      this.camera.rotation.set(this.fpvPitch + sub.pitch * 0.4, this.fpvYaw, -sub.bank * 0.3, 'YXZ');
+      this.camera.rotation.set(this.fpvPitch, this.fpvYaw, 0, 'YXZ');
       return;
     }
 

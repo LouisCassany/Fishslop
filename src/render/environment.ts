@@ -34,7 +34,7 @@ export class Environment {
   private readonly snowMat: ShaderMaterial;
   private readonly tmpColor = new Color();
 
-  constructor(scene: Scene, terrain: Terrain, shadows: boolean) {
+  constructor(scene: Scene, terrain: Terrain, shadows: boolean, lowDetail = false) {
     this.fog = new FogExp2(PALETTE.day.fog.getHex(), PALETTE.day.fogDensity);
     scene.fog = this.fog;
     scene.background = PALETTE.day.fog.clone();
@@ -59,15 +59,15 @@ export class Environment {
     }
     this.group.add(this.sun, this.sun.target);
 
-    this.skyMat = this.buildSky();
-    this.surfaceMat = this.buildSurface();
-    this.raysMat = this.buildRays();
-    this.snowMat = this.buildSnow();
-    this.group.add(this.buildTerrain(terrain, shadows));
+    this.skyMat = this.buildSky(lowDetail);
+    this.surfaceMat = this.buildSurface(lowDetail);
+    this.raysMat = this.buildRays(lowDetail);
+    this.snowMat = this.buildSnow(lowDetail);
+    this.group.add(this.buildTerrain(terrain, shadows, lowDetail));
     scene.add(this.group);
   }
 
-  private buildSky(): ShaderMaterial {
+  private buildSky(lowDetail: boolean): ShaderMaterial {
     const mat = new ShaderMaterial({
       side: BackSide,
       depthWrite: false,
@@ -99,7 +99,7 @@ export class Environment {
           #include <colorspace_fragment>
         }`,
     });
-    const sky = new Mesh(new SphereGeometry(500, 32, 16), mat);
+    const sky = new Mesh(new SphereGeometry(500, lowDetail ? 18 : 32, lowDetail ? 10 : 16), mat);
     sky.frustumCulled = false;
     sky.renderOrder = -10;
     this.group.add(sky);
@@ -107,7 +107,7 @@ export class Environment {
   }
 
   /** The underside of the sea surface, with a bright Snell's window overhead. */
-  private buildSurface(): ShaderMaterial {
+  private buildSurface(lowDetail: boolean): ShaderMaterial {
     const mat = new ShaderMaterial({
       side: DoubleSide,
       transparent: true,
@@ -139,7 +139,7 @@ export class Environment {
         void main() {
           vec3 v = normalize(vWorld - cameraPosition);
           vec2 p = vWorld.xz * 0.08;
-          float n = vnoise(p + uTime * 0.25) * 0.6 + vnoise(p * 2.3 - uTime * 0.31) * 0.4;
+          float n = ${lowDetail ? 'vnoise(p + uTime * 0.25)' : 'vnoise(p + uTime * 0.25) * 0.6 + vnoise(p * 2.3 - uTime * 0.31) * 0.4'};
           float ripple = pow(clamp(1.0 - abs(n * 2.0 - 1.0), 0.0, 1.0), 6.0);
           float window = smoothstep(0.45, 0.95, v.y);
           vec3 col = mix(uFog * 1.4, uSurface * 1.6, window);
@@ -161,7 +161,7 @@ export class Environment {
   }
 
   /** Crepuscular light shafts: open cones, brightest at the surface, additive. */
-  private buildRays(): ShaderMaterial {
+  private buildRays(lowDetail: boolean): ShaderMaterial {
     const mat = new ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -195,10 +195,10 @@ export class Environment {
           gl_FragColor = vec4(uColor * a, a);
         }`,
     });
-    const geo = new CylinderGeometry(1.2, 4.5, 1, 20, 1, true);
+    const geo = new CylinderGeometry(1.2, 4.5, 1, lowDetail ? 10 : 20, 1, true);
     geo.translate(0, 0.5, 0);
     // Flip uv.y so 1 = top (surface) for the fade.
-    const count = 22;
+    const count = lowDetail ? 10 : 22;
     const rays = new InstancedMesh(geo, mat, count);
     const rng = createRng(77);
     const m = new Matrix4();
@@ -222,8 +222,8 @@ export class Environment {
   }
 
   /** Marine snow: drifting motes wrapped around the camera entirely in the vertex shader. */
-  private buildSnow(): ShaderMaterial {
-    const count = 3500;
+  private buildSnow(lowDetail: boolean): ShaderMaterial {
+    const count = lowDetail ? 800 : 3500;
     const box = 60;
     const rng = createRng(5);
     const pos = new Float32Array(count * 3);
@@ -282,8 +282,9 @@ export class Environment {
     return mat;
   }
 
-  private buildTerrain(terrain: Terrain, shadows: boolean): Mesh {
-    const res = terrain.res;
+  private buildTerrain(terrain: Terrain, shadows: boolean, lowDetail: boolean): Mesh {
+    const step = lowDetail ? 2 : 1;
+    const res = Math.floor(terrain.res / step);
     const geo = new PlaneGeometry(terrain.size, terrain.size, res, res);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as BufferAttribute;
@@ -298,7 +299,7 @@ export class Environment {
     for (let j = 0; j <= res; j++) {
       for (let i = 0; i <= res; i++) {
         const idx = j * (res + 1) + i;
-        pos.setY(idx, terrain.gridHeight(i, j));
+        pos.setY(idx, terrain.gridHeight(Math.min(terrain.res, i * step), Math.min(terrain.res, j * step)));
       }
     }
     geo.computeVertexNormals();

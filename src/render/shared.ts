@@ -13,6 +13,13 @@ export const globalUniforms = {
   uSurfaceY: { value: 40 } as IUniform<number>,
 };
 
+let fxFastMode = false;
+
+/** Switches world shaders between full desktop quality and fast mobile quality. */
+export function setFxFastMode(fast: boolean): void {
+  fxFastMode = fast;
+}
+
 /** Tileable animated water caustic (after joltz0r's classic shadertoy), returns ~0..1. */
 export const CAUSTIC_GLSL = /* glsl */ `
 float causticLayer(vec2 uv, float t) {
@@ -38,7 +45,28 @@ float caustics(vec3 wp, float t) {
 }
 `;
 
-const CAUSTIC_PARS = /* glsl */ `
+/** Lightweight caustic for mobile GPUs: 1 layer, 2 iterations (4x fewer trig ops). */
+export const CAUSTIC_GLSL_FAST = /* glsl */ `
+float caustics(vec3 wp, float t) {
+  vec2 uv = wp.xz * 0.045 + uSunDirXZ(wp.y);
+  vec2 p = mod(uv * 6.28318, 6.28318) - 250.0;
+  vec2 i = p;
+  float c = 1.0;
+  float inten = 0.005;
+  for (int n = 0; n < 2; n++) {
+    float tt = t * 0.45 * (1.0 - (2.2 / float(n + 1)));
+    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+    vec2 q = vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten));
+    c += 1.0 / max(length(q), 1e-3);
+  }
+  c *= 0.5;
+  c = 1.17 - pow(clamp(c, 0.0, 8.0), 1.4);
+  return clamp(pow(abs(c), 6.0), 0.0, 1.25);
+}
+`;
+
+function buildCausticPars(fast: boolean): string {
+  return /* glsl */ `
 uniform float uTime;
 uniform float uNight;
 uniform float uCaustic;
@@ -48,8 +76,9 @@ uniform float uSurfaceY;
 varying vec3 vFxWorld;
 varying vec3 vFxNormal;
 vec2 uSunDirXZ(float y) { return uSunDir.xz / max(uSunDir.y, 0.2) * (uSurfaceY - y) * 0.045; }
-${CAUSTIC_GLSL}
+${fast ? CAUSTIC_GLSL_FAST : CAUSTIC_GLSL}
 `;
+}
 
 export interface WorldFxOptions {
   caustics?: boolean;
@@ -70,11 +99,15 @@ export interface WorldFxOptions {
  * Keeps all of three's lighting, shadows and fog.
  */
 export function applyWorldFx<M extends Material>(material: M, opts: WorldFxOptions = {}): M {
+  const fast = fxFastMode;
   const { caustics = true, sway = 0, vertexExtra = '', nightGlow = 0, nearFade = false } = opts;
+  // Avoid fragment `discard` on mobile TBDR GPUs to preserve early-Z / HSR.
+  const useNearFade = nearFade && !fast;
+  const pars = buildCausticPars(fast);
   material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     Object.assign(shader.uniforms, globalUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${CAUSTIC_PARS}`)
+      .replace('#include <common>', `#include <common>\n${pars}`)
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -108,11 +141,11 @@ export function applyWorldFx<M extends Material>(material: M, opts: WorldFxOptio
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${CAUSTIC_PARS}`)
+      .replace('#include <common>', `#include <common>\n${pars}`)
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-        ${nearFade ? `
+        ${useNearFade ? `
         {
           float camD = distance(vFxWorld, cameraPosition);
           float keep = smoothstep(2.0, 6.0, camD);
@@ -134,6 +167,6 @@ export function applyWorldFx<M extends Material>(material: M, opts: WorldFxOptio
       );
   };
   const prevKey = material.customProgramCacheKey.bind(material);
-  material.customProgramCacheKey = () => `${prevKey()}|fx:${caustics ? 1 : 0}:${sway}:${nightGlow}:${nearFade ? 1 : 0}:${opts.key ?? ''}`;
+  material.customProgramCacheKey = () => `${prevKey()}|fx:${fast ? 'f' : 'h'}:${caustics ? 1 : 0}:${sway}:${nightGlow}:${useNearFade ? 1 : 0}:${opts.key ?? ''}`;
   return material;
 }

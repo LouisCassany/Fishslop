@@ -9,7 +9,7 @@ import { Environment } from './environment';
 import { FishRenderer } from './fishRenderer';
 import { Post } from './post';
 import { Reef } from './reef';
-import { globalUniforms } from './shared';
+import { globalUniforms, setFxFastMode } from './shared';
 import { Submarine } from './submarine';
 
 export type Quality = 'high' | 'low';
@@ -40,11 +40,15 @@ export class World {
   readonly quality: Quality;
   private readonly pixelCap: number;
   private readonly projVec = new Vector3();
+  private readonly camWorldPos = new Vector3();
+  private readonly attractTarget = new Vector3(-4, 10, -14);
 
   /** `pixelCap` caps the render resolution (e.g. ?scale=0.4 for software-GL test runs). */
   constructor(canvas: HTMLCanvasElement, terrain: Terrain, layout: ReefLayout, quality: Quality, pixelCap?: number) {
     this.quality = quality;
     this.terrain = terrain;
+    const lowDetail = quality === 'low';
+    setFxFastMode(lowDetail);
     this.renderer = new WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.xr.enabled = true;
@@ -60,11 +64,11 @@ export class World {
 
     this.cam = new ChaseCamera(1);
     this.stereoCam.eyeSep = 0.064;
-    this.env = new Environment(this.scene, terrain, shadows);
-    this.reef = new Reef(layout, shadows);
+    this.env = new Environment(this.scene, terrain, shadows, lowDetail);
+    this.reef = new Reef(layout, shadows, lowDetail);
     this.fish = new FishRenderer(shadows);
-    this.sub = new Submarine(shadows);
-    this.effects = new Effects(layout);
+    this.sub = new Submarine(shadows, lowDetail);
+    this.effects = new Effects(layout, shadows, lowDetail);
     this.scene.add(this.cam.rig, this.reef.group, this.fish.group, this.sub.root, this.effects.group);
 
     // Scene passes render linear HDR into targets; OutputPass (or the direct render) applies ACES once.
@@ -126,20 +130,21 @@ export class World {
 
   render(sim: Sim, frameDt: number, time: number, attract: boolean): void {
     const xrPresenting = this.renderer.xr.isPresenting;
+    const levelHorizon = xrPresenting || this.stereoMode || this.cam.gyroActive;
     this.night += (this.nightTarget - this.night) * Math.min(1, frameDt * 1.5);
     globalUniforms.uTime.value = time;
     globalUniforms.uNight.value = this.night;
 
-    if (attract) this.cam.attract(time, new Vector3(-4, 10, -14));
-    else this.cam.update(sim.sub, this.terrain, frameDt, this.firstFrame, xrPresenting);
+    if (attract) this.cam.attract(time, this.attractTarget);
+    else this.cam.update(sim.sub, this.terrain, frameDt, this.firstFrame, xrPresenting, levelHorizon);
     this.firstFrame = attract;
 
-    this.env.update(this.night, sim.sub.pos, this.cam.camera.position);
+    this.env.update(this.night, sim.sub.pos, this.cam.getWorldPos(this.camWorldPos));
     this.reef.update(time, this.night);
     const vf = sim.veilfin.fish;
     const vfAlpha = vf ? Math.min(1, 0.06 + vf.highlight * 0.5) * Math.max(0, 1 - sim.veilfin.leaving / 4) : 0;
     this.fish.update(sim.fish, vf, vfAlpha, frameDt);
-    this.sub.update(sim.sub, time, this.night);
+    this.sub.update(sim.sub, time, this.night, levelHorizon);
     if (this.firstPerson || xrPresenting) {
       this.sub.updateCockpitHud(sim, time);
     }
@@ -186,15 +191,15 @@ export class World {
     let next = this.pixelRatio;
     const ceiling = Math.min(window.devicePixelRatio || 1, this.pixelCap);
     const floor = Math.min(RENDER.minPixelRatio, ceiling);
-    if (median > 1 / 40) next = Math.max(floor, this.pixelRatio - 0.15);
-    else if (median < 1 / 58) next = Math.min(ceiling, this.pixelRatio + 0.1);
+    if (median > 1 / 42) next = Math.max(floor, this.pixelRatio - 0.15);
+    else if (median < 1 / 56) next = Math.min(ceiling, this.pixelRatio + 0.1);
     if (Math.abs(next - this.pixelRatio) > 0.01) {
       this.pixelRatio = next;
       this.renderer.setPixelRatio(next);
       this.resize(this.width, this.height);
       this.frameTimes.length = 0;
     }
-    this.adaptCooldown = 2;
+    this.adaptCooldown = this.quality === 'low' ? 1.5 : 2;
   }
 
   /** Project a world point to CSS pixels (for floating labels). */

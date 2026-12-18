@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Quaternion, Vector3 } from 'three';
+import { Euler, Quaternion, Vector3 } from 'three';
 import { applyAxisDeadzone, mapGamepadSnapshot, type GamepadSnapshot } from './gamepadMath';
 import { COCKPIT_LOCAL_EYE, clampFpvLook, computeCockpitEyeWorld, deviceOrientationToQuaternion } from './xrMath';
 
@@ -98,6 +98,15 @@ test('xrMath computes cockpit eye position, clamps FPV look, and yields unit gyr
   assert.ok(Math.abs(eye.x - 10) < 1e-6);
   assert.ok(Math.abs(eye.y - (-5 + COCKPIT_LOCAL_EYE.y * 0.85)) < 1e-6);
   assert.ok(Math.abs(eye.z - (20 + COCKPIT_LOCAL_EYE.z * 0.85)) < 1e-6);
+
+  // Nonzero heading, pitch, bank: verify exact match to root(Y) * scale(0.85) * body(YXZ)
+  const eyeRot = computeCockpitEyeWorld(new Vector3(3, 12, -7), 0.7, 0.25, -0.35, new Vector3());
+  const expected = COCKPIT_LOCAL_EYE.clone()
+    .applyEuler(new Euler(0.25 * 0.4, 0, -0.35 * 0.3, 'YXZ'))
+    .multiplyScalar(0.85)
+    .applyAxisAngle(new Vector3(0, 1, 0), 0.7)
+    .add(new Vector3(3, 12, -7));
+  assert.ok(eyeRot.distanceTo(expected) < 1e-6);
 
   const clamped = clampFpvLook(4, -3);
   assert.equal(clamped.yaw, 1.9);

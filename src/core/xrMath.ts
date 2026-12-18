@@ -1,14 +1,16 @@
 import { Euler, MathUtils, Quaternion, Vector3 } from 'three';
 
 const _eyeOffset = new Vector3();
-const _subEuler = new Euler(0, 0, 0, 'YXZ');
-const _subQuat = new Quaternion();
+const _bodyEuler = new Euler(0, 0, 0, 'YXZ');
+const _bodyQuat = new Quaternion();
+const _rootEuler = new Euler(0, 0, 0, 'YXZ');
+const _rootQuat = new Quaternion();
 
 /**
- * Local cockpit eye position inside Submarine.root (already scaled by 0.85).
- * Positioned high inside the forward canopy, cleanly above the hull roof.
+ * Local cockpit eye position inside Submarine.body (before Submarine.root 0.85 scale).
+ * Positioned comfortably above the dashboard console with a clear unobstructed forward view.
  */
-export const COCKPIT_LOCAL_EYE = new Vector3(0, 1.06, -1.28);
+export const COCKPIT_LOCAL_EYE = new Vector3(0, 0.82, -1.18);
 
 export function computeCockpitEyeWorld(
   subPos: Vector3,
@@ -17,9 +19,11 @@ export function computeCockpitEyeWorld(
   bank: number,
   out: Vector3,
 ): Vector3 {
-  _subEuler.set(pitch * 0.4, heading, bank * 0.3, 'YXZ');
-  _subQuat.setFromEuler(_subEuler);
-  _eyeOffset.copy(COCKPIT_LOCAL_EYE).multiplyScalar(0.85).applyQuaternion(_subQuat);
+  _bodyEuler.set(pitch * 0.4, 0, bank * 0.3, 'YXZ');
+  _bodyQuat.setFromEuler(_bodyEuler);
+  _rootEuler.set(0, heading, 0, 'YXZ');
+  _rootQuat.setFromEuler(_rootEuler);
+  _eyeOffset.copy(COCKPIT_LOCAL_EYE).applyQuaternion(_bodyQuat).multiplyScalar(0.85).applyQuaternion(_rootQuat);
   return out.copy(subPos).add(_eyeOffset);
 }
 

@@ -70,8 +70,10 @@ function pickQuality(software: boolean): Quality {
   const q = new URLSearchParams(location.search).get('quality');
   if (q === 'low' || q === 'high') return q;
   if (software) return 'low';
-  const coarse = window.matchMedia('(pointer: coarse)').matches;
-  return coarse && (navigator.hardwareConcurrency ?? 8) <= 4 ? 'low' : 'high';
+  const isMobile =
+    window.matchMedia('(pointer: coarse)').matches ||
+    (navigator.maxTouchPoints > 0 && window.innerWidth <= 1024);
+  return isMobile ? 'low' : 'high';
 }
 
 function detectTouchDefault(settings: Settings): boolean {
@@ -634,10 +636,11 @@ function boot(): void {
 
     if (mode === 'playing') {
       audio.tick(dt, sim.sub.vel.length(), sim.sub.boosting);
-      hud.drawScope(sim, time);
+      if (world.quality === 'high') hud.drawScope(sim, time);
       hudTimer -= dt;
       if (hudTimer <= 0) {
         hudTimer = 1 / 15;
+        if (world.quality === 'low') hud.drawScope(sim, time);
         hud.update(sim);
         shop.render(sim);
       }
