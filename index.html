@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Fishslop</title>
+    <meta name="description" content="Pilot a bathyscaphe through a sunken reef, feed its fish, bank the coins they drop, and ping sonar for the Veilfin. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
+    <meta property="og:title" content="Fishslop" />
+    <meta property="og:description" content="Pilot a bathyscaphe through a sunken reef, feed its fish, bank the coins they drop, and ping sonar for the Veilfin. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#04141c" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2304141c'/%3E%3Cpath d='M12 32c8-12 24-14 34-2l8-7v18l-8-7c-10 12-26 10-34-2z' fill='%23ff6b4a'/%3E%3Ccircle cx='22' cy='30' r='2.6' fill='%2304141c'/%3E%3C/svg%3E" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@700;900&family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  </head>
+  <body data-state="title">
+    <canvas id="scene" aria-label="Underwater reef, rendered in 3D"></canvas>
+    <div id="app">
+      <!-- Title -->
+      <section id="title" class="screen title" aria-labelledby="logo">
+        <div class="title-inner">
+          <p class="eyebrow">Bathyscaphe FS-7 · Reef keeper's log</p>
+          <h1 id="logo" class="logo">Fish<span>slop</span></h1>
+          <p class="pitch">Pilot the sub. Feed the reef. Bank the coins it drops. Ping sonar when something pale circles the ruins.</p>
+          <div class="title-actions">
+            <button id="btn-dive" class="btn primary" type="button" data-start="true" disabled>Loading the reef…</button>
+            <button id="btn-new" class="btn quiet" type="button" hidden>Start a new reef</button>
+          </div>
+          <p id="save-note" class="save-note" hidden></p>
+          <dl class="keys desktop-keys">
+            <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Steer</dd></div>
+            <div><dt><kbd>E</kbd><kbd>Q</kbd></dt><dd>Rise, dive</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Drop food</dd></div>
+            <div><dt><kbd>F</kbd></dt><dd>Sonar ping</dd></div>
+            <div><dt><kbd>V</kbd></dt><dd>1st-person view</dd></div>
+            <div><dt><kbd>Drag</kbd></dt><dd>Look around</dd></div>
+            <div><dt><kbd>B</kbd></dt><dd>The dock</dd></div>
+            <div><dt><kbd>N</kbd></dt><dd>Day, night</dd></div>
+          </dl>
+          <dl class="keys touch-keys" aria-label="Touch and controller controls">
+            <div><dt>Stick</dt><dd>Steer &amp; edge boost</dd></div>
+            <div><dt>Swipe / Pinch</dt><dd>Look &amp; zoom</dd></div>
+            <div><dt>Feed / Ping</dt><dd>Food &amp; sonar</dd></div>
+            <div><dt>Cockpit</dt><dd>1st-person &amp; VR</dd></div>
+            <div><dt>8BitDo</dt><dd>Bluetooth pad</dd></div>
+            <div><dt>Rise / Dive</dt><dd>Adjust depth</dd></div>
+          </dl>
+        </div>
+        <p id="webgl-error" class="webgl-error" role="alert" hidden>
+          This browser can't start WebGL, so the reef can't be drawn. Turn on hardware acceleration in your browser settings, then reload.
+        </p>
+      </section>
+
+      <!-- HUD -->
+      <div id="hud" class="hud" hidden>
+        <header class="hud-top">
+          <div class="panel purse">
+            <span class="label">Coins</span>
+            <output id="coins" class="coins" aria-live="off">0</output>
+          </div>
+          <div class="panel reef-card">
+            <div class="reef-row">
+              <span class="label">Reef</span>
+              <strong id="tier-name">Tide pool</strong>
+            </div>
+            <div class="meter" aria-hidden="true"><i id="tier-bar"></i></div>
+            <div class="reef-row small">
+              <span id="tier-next">60 to Lagoon</span>
+              <span id="residents">8 fish</span>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button id="btn-view" class="icon-btn" type="button" aria-label="Switch to 1st-person cockpit" aria-pressed="false" title="1st-person cockpit (V)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" /><circle cx="12" cy="12" r="3" /></svg>
+            </button>
+            <button id="btn-xr" class="icon-btn" type="button" aria-label="Enter WebXR VR view" aria-pressed="false" title="WebXR / Mobile VR">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="7" width="19" height="10" rx="3" /><path d="M9.5 17l2.5-3 2.5 3" /><circle cx="8" cy="12" r="1.5" /><circle cx="16" cy="12" r="1.5" /></svg>
+            </button>
+            <button id="btn-night" class="icon-btn" type="button" aria-label="Switch to night" aria-pressed="false" title="Day / night (N)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" /></svg>
+            </button>
+            <button id="btn-sound" class="icon-btn" type="button" aria-label="Mute sound" title="Sound (M)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /></svg>
+            </button>
+            <button id="btn-touch" class="icon-btn desktop-only-btn" type="button" aria-label="Show touch controls" aria-pressed="false" title="Toggle touch controls">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="4" /><path d="M8 10v4M6 12h4M15.5 11h.01M17.5 13h.01" /></svg>
+            </button>
+            <button id="btn-gamepad" class="icon-btn desktop-only-btn" type="button" aria-label="Bluetooth controller setup" aria-pressed="false" title="8BitDo / Bluetooth controller">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9h11a4 4 0 0 1 3.9 4.8l-.7 3.2a2.2 2.2 0 0 1-3.8 1l-2.1-2.2H9.2L7.1 18a2.2 2.2 0 0 1-3.8-1l-.7-3.2A4 4 0 0 1 6.5 9z" /><path d="M8 12v3M6.5 13.5h3M15.5 12.5h.01M17.5 14h.01" /></svg>
+            </button>
+            <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause" title="Pause (Esc)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <div id="toasts" class="toasts" aria-live="polite"></div>
+        <div id="floaters" class="floaters" aria-hidden="true"></div>
+
+        <footer class="hud-bottom">
+          <div class="scope-wrap">
+            <canvas id="scope" class="scope" width="220" height="220" aria-label="Sonar scope"></canvas>
+            <div class="scope-read">
+              <span>Depth <b id="depth">0 m</b></span>
+              <span>Hdg <b id="heading">000°</b></span>
+            </div>
+          </div>
+          <div class="panel gauges">
+            <div class="gauge">
+              <span class="label">Food hopper <kbd>Space</kbd></span>
+              <div id="hopper" class="cells" aria-hidden="true"></div>
+            </div>
+            <div class="gauge">
+              <span class="label">Sonar <kbd>F</kbd></span>
+              <div class="meter sonar-meter" aria-hidden="true"><i id="sonar-bar"></i></div>
+              <span id="sonar-state" class="gauge-state">Ready</span>
+            </div>
+          </div>
+          <div class="dock-cluster">
+            <button id="btn-dock" class="btn dock" type="button">The dock <kbd>B</kbd></button>
+            <button id="btn-gamepad-mobile" class="icon-btn mobile-only-btn" type="button" aria-label="Bluetooth controller setup" aria-pressed="false" title="8BitDo / Bluetooth controller">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9h11a4 4 0 0 1 3.9 4.8l-.7 3.2a2.2 2.2 0 0 1-3.8 1l-2.1-2.2H9.2L7.1 18a2.2 2.2 0 0 1-3.8-1l-.7-3.2A4 4 0 0 1 6.5 9z" /><path d="M8 12v3M6.5 13.5h3M15.5 12.5h.01M17.5 14h.01" /></svg>
+            </button>
+          </div>
+        </footer>
+
+        <div id="xr-bar" class="xr-bar" hidden>
+          <button id="btn-xr-recenter" class="btn quiet" type="button">Recenter</button>
+          <button id="btn-xr-exit" class="btn primary" type="button">Exit VR</button>
+        </div>
+
+        <div id="touch" class="touch" aria-label="Touch controls">
+          <div id="stick" class="stick" role="slider" aria-label="Steer submarine" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0">
+            <span class="stick-ring" aria-hidden="true"></span>
+            <i id="stick-knob"></i>
+          </div>
+          <div class="touch-buttons">
+            <button type="button" class="tbtn" data-hold="rise" aria-label="Rise">Rise</button>
+            <button type="button" class="tbtn" data-hold="dive" aria-label="Dive">Dive</button>
+            <button type="button" class="tbtn" data-hold="boost" aria-label="Boost">Boost</button>
+            <button type="button" class="tbtn sonar" data-tap="sonar" aria-label="Ping sonar">
+              <span class="tbtn-label">Ping</span>
+              <span id="touch-sonar-state" class="tbtn-sub">Ready</span>
+              <span class="tbtn-meter" aria-hidden="true"><i id="touch-sonar-bar"></i></span>
+            </button>
+            <button type="button" class="tbtn feed" data-hold="feed" aria-label="Hold to drop food">
+              <span class="tbtn-row">
+                <span class="tbtn-label">Feed</span>
+                <span id="touch-feed-count" class="tbtn-sub">14/14</span>
+              </span>
+              <span class="tbtn-meter feed-meter" aria-hidden="true"><i id="touch-feed-bar"></i></span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Shop -->
+      <aside id="shop" class="shop" aria-labelledby="shop-title" hidden>
+        <div class="shop-head">
+          <div>
+            <p class="eyebrow">Docked · Supply bay</p>
+            <h2 id="shop-title">The dock</h2>
+          </div>
+          <div class="shop-purse"><span class="label">Coins</span> <b id="shop-coins">0</b></div>
+          <button id="btn-shop-close" class="icon-btn" type="button" aria-label="Close the dock">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        <div class="tabs" role="tablist">
+          <button id="tab-fish" class="tab" role="tab" aria-selected="true" aria-controls="shop-fish" type="button">Residents</button>
+          <button id="tab-sub" class="tab" role="tab" aria-selected="false" aria-controls="shop-sub" type="button">Sub parts</button>
+        </div>
+        <div id="shop-fish" class="shop-list" role="tabpanel"></div>
+        <div id="shop-sub" class="shop-list" role="tabpanel" hidden></div>
+      </aside>
+
+      <!-- Controller guide -->
+      <section id="pad-modal" class="screen pause" aria-labelledby="pad-title" hidden>
+        <div class="pause-card panel">
+          <p class="eyebrow">Bluetooth HID · Gamepad API</p>
+          <h2 id="pad-title">Controller</h2>
+          <p id="pad-status" class="pad-status">No controller detected yet. Pair your 8BitDo controller in your device Bluetooth settings (X-Input or D-Input mode), then press any button.</p>
+          <dl class="pad-map">
+            <div><dt>Left stick / D-pad</dt><dd>Steer sub</dd></div>
+            <div><dt>Right stick</dt><dd>Look around</dd></div>
+            <div><dt>A / R2</dt><dd>Drop food</dd></div>
+            <div><dt>X</dt><dd>Sonar ping</dd></div>
+            <div><dt>B / L3</dt><dd>Boost</dd></div>
+            <div><dt>RB / LB, L2</dt><dd>Rise / dive</dd></div>
+            <div><dt>Y</dt><dd>1st-person view</dd></div>
+            <div><dt>Start / Select</dt><dd>Pause / dock</dd></div>
+          </dl>
+          <div class="pause-actions">
+            <button id="btn-pad-scan" class="btn quiet" type="button">Scan for controller</button>
+            <button id="btn-pad-close" class="btn primary" type="button">Done</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pause -->
+      <section id="pause" class="screen pause" aria-labelledby="pause-title" hidden>
+        <div class="pause-card panel">
+          <p class="eyebrow">Engines idle</p>
+          <h2 id="pause-title">Paused</h2>
+          <dl id="stats" class="stats"></dl>
+          <div class="pause-actions">
+            <button id="btn-resume" class="btn primary" type="button">Resume dive</button>
+            <button id="btn-pause-touch" class="btn quiet" type="button">Touch controls: Off</button>
+            <button id="btn-reset" class="btn quiet" type="button">Start a new reef</button>
+          </div>
+          <p class="fine">Progress saves in this browser every few seconds. <a href="https://github.com/vasu-devs/FishSlop_Opus5.5" target="_blank" rel="noopener">Source on GitHub</a></p>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

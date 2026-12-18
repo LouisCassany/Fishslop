@@ -1,0 +1,6 @@
+{
+  "name": "Fishslop",
+  "description": "Pilot a bathyscaphe through a sunken reef, feed its fish, bank the coins they drop, and ping sonar for the Veilfin. Playable on desktop and mobile touchscreens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
