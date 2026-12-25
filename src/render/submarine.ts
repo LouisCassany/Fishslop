@@ -3,7 +3,7 @@ import {
   LatheGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PlaneGeometry,
   PointLight, ShaderMaterial, SphereGeometry, SpotLight, SRGBColorSpace, TorusGeometry, Vector2,
 } from 'three';
-import { SONAR } from '../core/config';
+import { WORLD } from '../core/config';
 import type { Sim, Sub } from '../core/sim';
 import { applyWorldFx, globalUniforms } from './shared';
 
@@ -297,7 +297,7 @@ export class Submarine {
   }
 
   updateCockpitHud(sim: Sim, time: number): void {
-    if (!this.cockpit.visible || time - this.lastCockpitDraw < 0.125) return;
+    if (!this.cockpit.visible || time - this.lastCockpitDraw < 0.1) return;
     this.lastCockpitDraw = time;
     const ctx = this.cockpitCtx;
     const w = this.cockpitCanvas.width;
@@ -305,83 +305,78 @@ export class Submarine {
 
     ctx.fillStyle = '#04141c';
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(156,255,176,0.4)';
+    ctx.strokeStyle = 'rgba(156,255,220,0.28)';
     ctx.lineWidth = 2;
     ctx.strokeRect(2, 2, w - 4, h - 4);
 
-    // Mini sonar scope on left side.
-    const cx = 48;
-    const cy = 48;
-    const r = 36;
-    ctx.fillStyle = '#031812';
+    // Biome name header.
+    const accent = sim.currentBiome.accent;
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'left';
+    ctx.fillText(sim.currentBiome.label.toUpperCase().slice(0, 22), 12, 18);
+
+    ctx.font = '10px monospace';
+    ctx.fillStyle = 'rgba(234,244,241,0.68)';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${sim.discoveredBiomes.size}/8`, w - 12, 18);
+
+    // Minimal horizon compass tape (N / E / S / W) — zero radar!
+    const tapeY = 44;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(12, tapeY - 14, w - 24, 22);
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(156,255,176,0.35)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    ctx.rect(12, tapeY - 14, w - 24, 22);
+    ctx.clip();
 
-    const sweep = (time * Math.PI) % (Math.PI * 2);
-    ctx.strokeStyle = 'rgba(156,255,176,0.85)';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(sweep - Math.PI / 2) * r, cy + Math.sin(sweep - Math.PI / 2) * r);
-    ctx.stroke();
-
-    const heading = sim.sub.heading;
-    const fx = -Math.sin(heading);
-    const fz = -Math.cos(heading);
-    const rx = Math.cos(heading);
-    const rz = -Math.sin(heading);
-    const scale = r / (SONAR.passiveRange * 1.5);
-
-    ctx.fillStyle = '#9cffb0';
-    for (const f of sim.fish) {
-      const dx = f.pos.x - sim.sub.pos.x;
-      const dz = f.pos.z - sim.sub.pos.z;
-      const px = cx + (dx * rx + dz * rz) * scale;
-      const py = cy - (dx * fx + dz * fz) * scale;
-      if (Math.hypot(px - cx, py - cy) < r - 3) {
-        ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+    const deg = (((-sim.sub.heading * 180) / Math.PI) + 360) % 360;
+    const pxPerDeg = 1.65;
+    const center = w / 2;
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    const cardinals: Record<number, string> = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+    for (let d = 0; d < 360; d += 15) {
+      let diff = d - deg;
+      if (diff > 180) diff -= 360;
+      if (diff < -180) diff += 360;
+      if (Math.abs(diff) > 75) continue;
+      const x = center + diff * pxPerDeg;
+      const label = cardinals[d];
+      ctx.strokeStyle = label ? 'rgba(234,244,241,0.6)' : 'rgba(234,244,241,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, tapeY + 4);
+      ctx.lineTo(x, label ? tapeY - 1 : tapeY + 1);
+      ctx.stroke();
+      if (label) {
+        ctx.fillStyle = label === 'N' ? '#ff6b4a' : '#eaf4f1';
+        ctx.fillText(label, x, tapeY - 3);
       }
     }
+    ctx.restore();
 
-    const vf = sim.veilfin.fish;
-    if (vf && vf.highlight > 0) {
-      const dx = vf.pos.x - sim.sub.pos.x;
-      const dz = vf.pos.z - sim.sub.pos.z;
-      const px = cx + (dx * rx + dz * rz) * scale;
-      const py = cy - (dx * fx + dz * fz) * scale;
-      ctx.fillStyle = '#ff8fd0';
-      ctx.fillRect(px - 2.5, py - 2.5, 5, 5);
-    }
-
-    // Center sub triangle.
+    // Center heading lubber triangle.
     ctx.fillStyle = '#ff6b4a';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 4);
-    ctx.lineTo(cx + 3.5, cy + 3.5);
-    ctx.lineTo(cx - 3.5, cy + 3.5);
+    ctx.moveTo(center, tapeY + 8);
+    ctx.lineTo(center - 4, tapeY + 14);
+    ctx.lineTo(center + 4, tapeY + 14);
     ctx.closePath();
     ctx.fill();
 
-    // Right side instrument readouts with generous top/bottom padding.
-    const deg = Math.round(((-sim.sub.heading * 180) / Math.PI + 360) % 360) % 360;
-    const depth = Math.max(0, Math.round(40 - sim.sub.pos.y));
+    // Bottom telemetry row: Depth, Heading, Speed.
+    const depth = Math.max(0, Math.round(WORLD.surfaceY - sim.sub.pos.y));
+    const speedKt = (sim.sub.vel.length() * 1.94384).toFixed(1);
     ctx.font = 'bold 12px monospace';
-    ctx.fillStyle = '#e0a93b';
-    ctx.fillText(`COINS ${Math.floor(sim.coins)}`, 98, 22);
-
-    ctx.fillStyle = '#9cffb0';
-    ctx.font = '11px monospace';
-    ctx.fillText(`DEPTH ${depth}M  HDG ${String(deg).padStart(3, '0')}`, 98, 42);
-
-    const full = Math.floor(sim.hopper);
-    ctx.fillStyle = full > 0 ? '#ff6b4a' : '#86a3a2';
-    ctx.fillText(`FOOD  ${full}/${sim.hopperCapacity}`, 98, 62);
-
-    ctx.fillStyle = sim.sonarCooldown > 0 ? '#86a3a2' : '#9cffb0';
-    ctx.fillText(sim.sonarCooldown > 0 ? `SONAR ${sim.sonarCooldown.toFixed(1)}S` : 'SONAR READY', 98, 82);
+    ctx.fillStyle = '#eaf4f1';
+    ctx.textAlign = 'left';
+    ctx.fillText(`DPT ${depth}M`, 12, 82);
+    ctx.textAlign = 'center';
+    ctx.fillText(`HDG ${String(Math.round(deg) % 360).padStart(3, '0')}°`, center, 82);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = sim.sub.boosting ? '#ff8a5c' : accent;
+    ctx.fillText(`${speedKt} KT`, w - 12, 82);
 
     this.cockpitTex.needsUpdate = true;
   }

@@ -2,26 +2,23 @@ import type { SimInput } from '../core/sim';
 import { computePinchDelta, resolveBoost, resolveVerticalHold } from '../core/touchMath';
 import { GamepadManager } from './gamepad';
 
-export type Action = 'shop' | 'pause' | 'night' | 'mute' | 'sonar' | 'view' | 'confirm';
+export type Action = 'compass' | 'new-world' | 'pause' | 'night' | 'mute' | 'view' | 'confirm';
 
 export interface TouchInputState {
   x: number;
   y: number;
   riseHeld: boolean;
   diveHeld: boolean;
-  feed: boolean;
   stickBoost: boolean;
   buttonBoost: boolean;
 }
 
 /**
  * Keyboard, mouse, touch, and Bluetooth gamepad (8BitDo) folded into one SimInput.
- * Discrete actions (shop, pause, view…) are dispatched to a handler; held controls are polled.
+ * Discrete exploration actions are dispatched to a handler; held controls are polled.
  */
 export class Input {
   private readonly keys = new Set<string>();
-  private sonarQueued = false;
-  private feedQueued = false;
   private dragPointer = -1;
   private lastX = 0;
   private lastY = 0;
@@ -38,7 +35,6 @@ export class Input {
     y: 0,
     riseHeld: false,
     diveHeld: false,
-    feed: false,
     stickBoost: false,
     buttonBoost: false,
   };
@@ -78,17 +74,12 @@ export class Input {
     }
     this.keys.add(k);
     switch (k) {
-      case 'KeyB': this.onAction('shop'); break;
+      case 'KeyB': this.onAction('compass'); break;
+      case 'KeyG': case 'KeyR': this.onAction('new-world'); break;
       case 'Escape': case 'KeyP': this.onAction('pause'); break;
       case 'KeyN': this.onAction('night'); break;
       case 'KeyM': this.onAction('mute'); break;
       case 'KeyV': this.onAction('view'); break;
-      case 'Space':
-        if (this.enabled) this.feedQueued = true;
-        break;
-      case 'KeyF': case 'KeyR':
-        if (this.enabled) this.sonarQueued = true;
-        break;
     }
   };
 
@@ -152,50 +143,40 @@ export class Input {
     }
   };
 
-  queueSonar(): void {
-    this.sonarQueued = true;
-  }
-
-  queueFeed(): void {
-    this.feedQueued = true;
-  }
-
   clear(): void {
     this.keys.clear();
     this.activePointers.clear();
     this.dragPointer = -1;
     this.pinchDist = null;
-    this.sonarQueued = false;
-    this.feedQueued = false;
     Object.assign(this.touch, {
       x: 0,
       y: 0,
       riseHeld: false,
       diveHeld: false,
-      feed: false,
       stickBoost: false,
       buttonBoost: false,
     });
     this.onClearTouch?.();
   }
 
-  /** Polls gamepad menu buttons while on title/pause/shop screens. */
+  /** Polls gamepad menu buttons while on title/pause/compass screens. */
   pollMenuGamepad(): void {
     const pad = this.gamepad.poll();
     if (!pad) return;
     if (pad.justPressed.confirm) this.onAction('confirm');
     if (pad.justPressed.pause) this.onAction('pause');
-    if (pad.justPressed.shop) this.onAction('shop');
+    if (pad.justPressed.compass) this.onAction('compass');
+    if (pad.justPressed.nextWorld) this.onAction('new-world');
   }
 
   poll(cameraYaw: number, arrowOrbit: (dx: number, dy: number) => void, dt: number): SimInput {
     const pad = this.gamepad.poll();
     if (pad) {
       if (pad.justPressed.pause) this.onAction('pause');
-      if (pad.justPressed.shop) this.onAction('shop');
+      if (pad.justPressed.compass) this.onAction('compass');
       if (pad.justPressed.night) this.onAction('night');
       if (pad.justPressed.view) this.onAction('view');
-      if (pad.justPressed.sonar && this.enabled) this.sonarQueued = true;
+      if (pad.justPressed.nextWorld) this.onAction('new-world');
     }
 
     const k = this.keys;
@@ -210,7 +191,6 @@ export class Input {
       Math.min(1, (has('KeyE') ? 1 : 0) - (has('KeyQ', 'KeyC', 'ControlLeft') ? 1 : 0) + touchRise + (pad?.rise ?? 0)),
     );
 
-    // Arrow keys or gamepad right stick orbit/look the camera.
     const ax = (has('ArrowRight') ? 1 : 0) - (has('ArrowLeft') ? 1 : 0);
     const ay = (has('ArrowDown') ? 1 : 0) - (has('ArrowUp') ? 1 : 0);
     const lookX = ax * 260 + (pad?.lookX ?? 0) * 300;
@@ -219,19 +199,13 @@ export class Input {
       arrowOrbit(lookX * dt, lookY * dt);
     }
 
-    const sonar = this.sonarQueued;
-    this.sonarQueued = false;
-    const queuedFeed = this.feedQueued;
-    this.feedQueued = false;
-    if (!this.enabled) return { moveX: 0, moveY: 0, rise: 0, cameraYaw, boost: false, feed: false, sonar: false };
+    if (!this.enabled) return { moveX: 0, moveY: 0, rise: 0, cameraYaw, boost: false };
     return {
       moveX: x,
       moveY: y,
       rise,
       cameraYaw,
-      boost: resolveBoost(has('ShiftLeft', 'ShiftRight'), this.touch.stickBoost, this.touch.buttonBoost) || Boolean(pad?.boost),
-      feed: has('Space') || this.touch.feed || queuedFeed || Boolean(pad?.feed),
-      sonar,
+      boost: resolveBoost(has('ShiftLeft', 'ShiftRight', 'Space'), this.touch.stickBoost, this.touch.buttonBoost) || Boolean(pad?.boost),
     };
   }
 }

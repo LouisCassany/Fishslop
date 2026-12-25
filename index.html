@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Fishslop</title>
-    <meta name="description" content="Pilot a bathyscaphe through a sunken reef, feed its fish, bank the coins they drop, and ping sonar for the Veilfin. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
+    <meta name="description" content="Explore a seamless, procedurally generated open ocean of eight distinct underwater biomes with unique terrain, lighting, landmarks, and sea life. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
     <meta property="og:title" content="Fishslop" />
-    <meta property="og:description" content="Pilot a bathyscaphe through a sunken reef, feed its fish, bank the coins they drop, and ping sonar for the Veilfin. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
+    <meta property="og:description" content="Explore a seamless, procedurally generated open ocean of eight distinct underwater biomes with unique terrain, lighting, landmarks, and sea life. Playable with touch, 8BitDo Bluetooth controllers, 1st-person cockpit view, and mobile WebXR." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#04141c" />
@@ -16,61 +16,57 @@
     <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Stencil+Display:wght@700;900&family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet" />
   </head>
   <body data-state="title">
-    <canvas id="scene" aria-label="Underwater reef, rendered in 3D"></canvas>
+    <canvas id="scene" aria-label="Endless procedural underwater ocean, rendered in 3D"></canvas>
+    <div id="world-fade" class="world-fade" aria-hidden="true"></div>
     <div id="app">
       <!-- Title -->
       <section id="title" class="screen title" aria-labelledby="logo">
         <div class="title-inner">
-          <p class="eyebrow">Bathyscaphe FS-7 · Reef keeper's log</p>
+          <p class="eyebrow">Bathyscaphe FS-7 · Endless open ocean</p>
           <h1 id="logo" class="logo">Fish<span>slop</span></h1>
-          <p class="pitch">Pilot the sub. Feed the reef. Bank the coins it drops. Ping sonar when something pale circles the ruins.</p>
+          <p class="pitch">Pilot into an unbroken procedural sea. Sail thirty seconds in any direction to drift into a new biome — from sunlit coral lagoons to volcanic calderas, glacial arches, and glowing abysses.</p>
           <div class="title-actions">
-            <button id="btn-dive" class="btn primary" type="button" data-start="true" disabled>Loading the reef…</button>
-            <button id="btn-new" class="btn quiet" type="button" hidden>Start a new reef</button>
+            <button id="btn-dive" class="btn primary" type="button" data-start="true" disabled>Charting ocean…</button>
           </div>
-          <p id="save-note" class="save-note" hidden></p>
           <dl class="keys desktop-keys">
             <div><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Steer</dd></div>
             <div><dt><kbd>E</kbd><kbd>Q</kbd></dt><dd>Rise, dive</dd></div>
-            <div><dt><kbd>Space</kbd></dt><dd>Drop food</dd></div>
-            <div><dt><kbd>F</kbd></dt><dd>Sonar ping</dd></div>
-            <div><dt><kbd>V</kbd></dt><dd>1st-person view</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Boost</dd></div>
             <div><dt><kbd>Drag</kbd></dt><dd>Look around</dd></div>
-            <div><dt><kbd>B</kbd></dt><dd>The dock</dd></div>
+            <div><dt><kbd>V</kbd></dt><dd>1st-person view</dd></div>
+            <div><dt><kbd>B</kbd></dt><dd>Biome compass</dd></div>
+            <div><dt><kbd>G</kbd></dt><dd>New ocean</dd></div>
             <div><dt><kbd>N</kbd></dt><dd>Day, night</dd></div>
           </dl>
           <dl class="keys touch-keys" aria-label="Touch and controller controls">
             <div><dt>Stick</dt><dd>Steer &amp; edge boost</dd></div>
             <div><dt>Swipe / Pinch</dt><dd>Look &amp; zoom</dd></div>
-            <div><dt>Feed / Ping</dt><dd>Food &amp; sonar</dd></div>
-            <div><dt>Cockpit</dt><dd>1st-person &amp; VR</dd></div>
-            <div><dt>8BitDo</dt><dd>Bluetooth pad</dd></div>
             <div><dt>Rise / Dive</dt><dd>Adjust depth</dd></div>
+            <div><dt>Cockpit</dt><dd>1st-person &amp; VR</dd></div>
+            <div><dt>Compass</dt><dd>Nearby biomes</dd></div>
+            <div><dt>8BitDo</dt><dd>Bluetooth pad</dd></div>
           </dl>
         </div>
         <p id="webgl-error" class="webgl-error" role="alert" hidden>
-          This browser can't start WebGL, so the reef can't be drawn. Turn on hardware acceleration in your browser settings, then reload.
+          This browser can't start WebGL, so the ocean can't be drawn. Turn on hardware acceleration in your browser settings, then reload.
         </p>
       </section>
 
       <!-- HUD -->
       <div id="hud" class="hud" hidden>
         <header class="hud-top">
-          <div class="panel purse">
-            <span class="label">Coins</span>
-            <output id="coins" class="coins" aria-live="off">0</output>
-          </div>
-          <div class="panel reef-card">
-            <div class="reef-row">
-              <span class="label">Reef</span>
-              <strong id="tier-name">Tide pool</strong>
+          <div class="panel biome-card">
+            <div class="biome-head">
+              <span id="biome-swatch" class="biome-dot" aria-hidden="true"></span>
+              <strong id="biome-name">Coral Atoll</strong>
             </div>
-            <div class="meter" aria-hidden="true"><i id="tier-bar"></i></div>
-            <div class="reef-row small">
-              <span id="tier-next">60 to Lagoon</span>
-              <span id="residents">8 fish</span>
+            <p id="biome-tagline" class="biome-tagline">Sunlit turquoise lagoon, coral gardens, and sunken marble ruins.</p>
+            <div class="biome-meta">
+              <span id="discovered">1/8 biomes</span>
+              <span id="wildlife">4 species</span>
             </div>
           </div>
+
           <div class="toolbar">
             <button id="btn-view" class="icon-btn" type="button" aria-label="Switch to 1st-person cockpit" aria-pressed="false" title="1st-person cockpit (V)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6z" /><circle cx="12" cy="12" r="3" /></svg>
@@ -97,29 +93,18 @@
         </header>
 
         <div id="toasts" class="toasts" aria-live="polite"></div>
-        <div id="floaters" class="floaters" aria-hidden="true"></div>
 
         <footer class="hud-bottom">
-          <div class="scope-wrap">
-            <canvas id="scope" class="scope" width="220" height="220" aria-label="Sonar scope"></canvas>
-            <div class="scope-read">
-              <span>Depth <b id="depth">0 m</b></span>
-              <span>Hdg <b id="heading">000°</b></span>
-            </div>
+          <div class="panel telemetry">
+            <div class="tel-item"><span class="label">Depth</span><b id="depth">28 m</b></div>
+            <div class="tel-item"><span class="label">Heading</span><b id="heading">000° N</b></div>
+            <div class="tel-item"><span class="label">Speed</span><b id="speed">0.0 kt</b></div>
+            <div class="tel-item tel-nearest"><span class="label">Nearest</span><b id="nearest-biome">N · Abyss · 280 m</b></div>
           </div>
-          <div class="panel gauges">
-            <div class="gauge">
-              <span class="label">Food hopper <kbd>Space</kbd></span>
-              <div id="hopper" class="cells" aria-hidden="true"></div>
-            </div>
-            <div class="gauge">
-              <span class="label">Sonar <kbd>F</kbd></span>
-              <div class="meter sonar-meter" aria-hidden="true"><i id="sonar-bar"></i></div>
-              <span id="sonar-state" class="gauge-state">Ready</span>
-            </div>
-          </div>
-          <div class="dock-cluster">
-            <button id="btn-dock" class="btn dock" type="button">The dock <kbd>B</kbd></button>
+
+          <div class="explore-cluster">
+            <button id="btn-compass" class="btn nav-btn" type="button" title="Biome compass (B)">Compass <kbd>B</kbd></button>
+            <button id="btn-new-world" class="btn nav-btn quiet-nav" type="button" title="Generate new ocean (G)">New ocean <kbd>G</kbd></button>
             <button id="btn-gamepad-mobile" class="icon-btn mobile-only-btn" type="button" aria-label="Bluetooth controller setup" aria-pressed="false" title="8BitDo / Bluetooth controller">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9h11a4 4 0 0 1 3.9 4.8l-.7 3.2a2.2 2.2 0 0 1-3.8 1l-2.1-2.2H9.2L7.1 18a2.2 2.2 0 0 1-3.8-1l-.7-3.2A4 4 0 0 1 6.5 9z" /><path d="M8 12v3M6.5 13.5h3M15.5 12.5h.01M17.5 14h.01" /></svg>
             </button>
@@ -139,42 +124,31 @@
           <div class="touch-buttons">
             <button type="button" class="tbtn" data-hold="rise" aria-label="Rise">Rise</button>
             <button type="button" class="tbtn" data-hold="dive" aria-label="Dive">Dive</button>
-            <button type="button" class="tbtn" data-hold="boost" aria-label="Boost">Boost</button>
-            <button type="button" class="tbtn sonar" data-tap="sonar" aria-label="Ping sonar">
-              <span class="tbtn-label">Ping</span>
-              <span id="touch-sonar-state" class="tbtn-sub">Ready</span>
-              <span class="tbtn-meter" aria-hidden="true"><i id="touch-sonar-bar"></i></span>
-            </button>
-            <button type="button" class="tbtn feed" data-hold="feed" aria-label="Hold to drop food">
-              <span class="tbtn-row">
-                <span class="tbtn-label">Feed</span>
-                <span id="touch-feed-count" class="tbtn-sub">14/14</span>
-              </span>
-              <span class="tbtn-meter feed-meter" aria-hidden="true"><i id="touch-feed-bar"></i></span>
-            </button>
+            <button type="button" class="tbtn boost" data-hold="boost" aria-label="Boost">Boost</button>
           </div>
         </div>
       </div>
 
-      <!-- Shop -->
-      <aside id="shop" class="shop" aria-labelledby="shop-title" hidden>
-        <div class="shop-head">
-          <div>
-            <p class="eyebrow">Docked · Supply bay</p>
-            <h2 id="shop-title">The dock</h2>
+      <!-- Biome compass modal -->
+      <section id="compass-modal" class="screen pause" aria-labelledby="compass-title" hidden>
+        <div class="compass-shell panel">
+          <div class="compass-head">
+            <div>
+              <p class="eyebrow">Seamless open ocean · Live bearings</p>
+              <h2 id="compass-title">Biome Compass</h2>
+              <p id="compass-seed" class="compass-sub">Ocean #4242 · 1/8 explored</p>
+            </div>
+            <button id="btn-compass-close" class="icon-btn" type="button" aria-label="Close compass">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
           </div>
-          <div class="shop-purse"><span class="label">Coins</span> <b id="shop-coins">0</b></div>
-          <button id="btn-shop-close" class="icon-btn" type="button" aria-label="Close the dock">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
+          <div id="compass-grid" class="compass-grid"></div>
+          <div class="compass-actions">
+            <button id="btn-compass-new" class="btn quiet" type="button">Chart new ocean</button>
+            <button type="button" class="btn primary" onclick="document.getElementById('btn-compass-close').click()">Return to helm</button>
+          </div>
         </div>
-        <div class="tabs" role="tablist">
-          <button id="tab-fish" class="tab" role="tab" aria-selected="true" aria-controls="shop-fish" type="button">Residents</button>
-          <button id="tab-sub" class="tab" role="tab" aria-selected="false" aria-controls="shop-sub" type="button">Sub parts</button>
-        </div>
-        <div id="shop-fish" class="shop-list" role="tabpanel"></div>
-        <div id="shop-sub" class="shop-list" role="tabpanel" hidden></div>
-      </aside>
+      </section>
 
       <!-- Controller guide -->
       <section id="pad-modal" class="screen pause" aria-labelledby="pad-title" hidden>
@@ -185,12 +159,12 @@
           <dl class="pad-map">
             <div><dt>Left stick / D-pad</dt><dd>Steer sub</dd></div>
             <div><dt>Right stick</dt><dd>Look around</dd></div>
-            <div><dt>A / R2</dt><dd>Drop food</dd></div>
-            <div><dt>X</dt><dd>Sonar ping</dd></div>
-            <div><dt>B / L3</dt><dd>Boost</dd></div>
+            <div><dt>A / B / R2 / L3</dt><dd>Boost</dd></div>
             <div><dt>RB / LB, L2</dt><dd>Rise / dive</dd></div>
             <div><dt>Y</dt><dd>1st-person view</dd></div>
-            <div><dt>Start / Select</dt><dd>Pause / dock</dd></div>
+            <div><dt>X</dt><dd>New ocean</dd></div>
+            <div><dt>Select</dt><dd>Biome compass</dd></div>
+            <div><dt>Start / R3</dt><dd>Pause / day-night</dd></div>
           </dl>
           <div class="pause-actions">
             <button id="btn-pad-scan" class="btn quiet" type="button">Scan for controller</button>
@@ -208,9 +182,9 @@
           <div class="pause-actions">
             <button id="btn-resume" class="btn primary" type="button">Resume dive</button>
             <button id="btn-pause-touch" class="btn quiet" type="button">Touch controls: Off</button>
-            <button id="btn-reset" class="btn quiet" type="button">Start a new reef</button>
+            <button id="btn-reset" class="btn quiet" type="button">Chart new ocean</button>
           </div>
-          <p class="fine">Progress saves in this browser every few seconds. <a href="https://github.com/vasu-devs/FishSlop_Opus5.5" target="_blank" rel="noopener">Source on GitHub</a></p>
+          <p class="fine">Endless procedural ocean — sail any direction to discover all eight biomes. <a href="https://github.com/vasu-devs/FishSlop_Opus5.5" target="_blank" rel="noopener">Source on GitHub</a></p>
         </div>
       </section>
     </div>

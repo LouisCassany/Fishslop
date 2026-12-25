@@ -17,12 +17,11 @@ export interface GamepadPollResult {
   lookY: number;
   rise: number;
   boost: boolean;
-  feed: boolean;
   justPressed: {
-    sonar: boolean;
+    nextWorld: boolean;
+    compass: boolean;
     view: boolean;
     pause: boolean;
-    shop: boolean;
     night: boolean;
     confirm: boolean;
   };
@@ -50,7 +49,7 @@ function btnVal(buttons: readonly GamepadButtonState[], idx: number): number {
 
 /**
  * Maps a Web Gamepad snapshot (8BitDo X-Input, D-Input, Switch, or standard pads)
- * into Fishslop steering, camera look, hold actions, and edge-triggered actions.
+ * into Fishslop open-world exploration steering, camera look, depth, boost, and actions.
  */
 export function mapGamepadSnapshot(
   snap: GamepadSnapshot,
@@ -87,11 +86,8 @@ export function mapGamepadSnapshot(
   const diveVal = diveHeld ? Math.max(btnPressed(btns, 4) ? 1 : 0, btnVal(btns, 6)) : 0;
   const rise = Math.max(-1, Math.min(1, riseVal - diveVal));
 
-  // Feed: A / bottom face button (0) or RT / R2 (7).
-  const feed = btnPressed(btns, 0) || btnPressed(btns, 7, 0.25);
-
-  // Boost: B / right face button (1) or L3 stick click (10).
-  const boost = btnPressed(btns, 1) || btnPressed(btns, 10);
+  // Boost: A (0), B (1), RT / R2 (7), or L3 stick click (10).
+  const boost = btnPressed(btns, 0) || btnPressed(btns, 1) || btnPressed(btns, 7, 0.25) || btnPressed(btns, 10);
 
   const cur = btns.map((b) => Boolean(b.pressed || b.value >= 0.5));
   const edge = (idx: number) => Boolean(cur[idx] && !prevButtons[idx]);
@@ -103,13 +99,12 @@ export function mapGamepadSnapshot(
     lookY,
     rise,
     boost,
-    feed,
     justPressed: {
-      sonar: edge(2), // X / left face button
-      view: edge(3),  // Y / top face button
-      pause: edge(9), // Start / Plus
-      shop: edge(8),  // Select / Minus
-      night: edge(11), // R3
+      nextWorld: edge(2), // X / left face button -> new ocean seed
+      compass: edge(8),   // Select / Minus -> nearby biome compass
+      view: edge(3),      // Y / top face button -> 1st-person cockpit
+      pause: edge(9),     // Start / Plus
+      night: edge(11),    // R3
       confirm: edge(0) || edge(9),
     },
     nextButtons: cur,

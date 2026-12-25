@@ -1,8 +1,8 @@
 import { computeStickState } from '../core/touchMath';
 import type { Input } from '../input/input';
 
-/** Virtual joystick + multi-touch hold buttons for touchscreens. Writes straight into Input.touch. */
-export function bindTouch(input: Input, onPing: () => void): void {
+/** Virtual joystick + multi-touch hold buttons (Rise, Dive, Boost) for touchscreens. */
+export function bindTouch(input: Input): void {
   const stick = document.getElementById('stick');
   const knob = document.getElementById('stick-knob');
   if (!stick || !knob) return;
@@ -65,10 +65,6 @@ export function bindTouch(input: Input, onPing: () => void): void {
   const setHoldState = (btn: HTMLButtonElement, on: boolean) => {
     const hold = btn.dataset.hold;
     btn.classList.toggle('held', on);
-    if (hold === 'feed') {
-      input.touch.feed = on;
-      if (on) input.queueFeed();
-    }
     if (hold === 'boost') input.touch.buttonBoost = on;
     if (hold === 'rise') input.touch.riseHeld = on;
     if (hold === 'dive') input.touch.diveHeld = on;
@@ -79,18 +75,11 @@ export function bindTouch(input: Input, onPing: () => void): void {
       e.stopPropagation();
       input.onTouchDetected?.();
       try { b.setPointerCapture(e.pointerId); } catch { /* synthetic or already-released pointer */ }
-      if (b.dataset.tap === 'sonar') {
-        b.classList.add('held');
-        onPing();
-        window.setTimeout(() => b.classList.remove('held'), 150);
-      } else {
-        buttonPointers.set(b, e.pointerId);
-        setHoldState(b, true);
-      }
+      buttonPointers.set(b, e.pointerId);
+      setHoldState(b, true);
     });
 
     const release = (e: PointerEvent) => {
-      if (b.dataset.tap === 'sonar') return;
       const activeId = buttonPointers.get(b);
       if (activeId !== undefined && activeId !== e.pointerId) return;
       buttonPointers.delete(b);

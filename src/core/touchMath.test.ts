@@ -6,9 +6,8 @@ import {
   resolveBoost,
   resolveVerticalHold,
 } from './touchMath';
-import { generateLayout } from './layout';
+import { OpenWorld } from './openWorld';
 import { Sim } from './sim';
-import { Terrain } from './terrain';
 
 test('computeStickState applies radial deadzone and clamps knob to radius', () => {
   const inside = computeStickState(3, 4, 50, 0.14);
@@ -64,16 +63,15 @@ test('resolveVerticalHold and resolveBoost combine multi-touch inputs cleanly', 
   assert.equal(resolveBoost(false, false, true), true);
 });
 
-test('Sim responds to touch steering, vertical hold, feeding, and sonar', () => {
-  const terrain = new Terrain();
-  const layout = generateLayout(terrain);
-  const sim = Sim.newGame(terrain, layout.colliders);
+test('Open-world Sim responds to touch steering, vertical hold, and boost', () => {
+  const openWorld = new OpenWorld(4242);
+  const sim = new Sim(openWorld, false);
   const startZ = sim.sub.pos.z;
   const startY = sim.sub.pos.y;
 
   for (let i = 0; i < 30; i++) {
     sim.step(
-      { moveX: 0, moveY: 1, rise: 1, cameraYaw: 0, boost: true, feed: i === 0, sonar: i === 0 },
+      { moveX: 0, moveY: 1, rise: 1, cameraYaw: 0, boost: true },
       1 / 60,
       false,
     );
@@ -81,6 +79,6 @@ test('Sim responds to touch steering, vertical hold, feeding, and sonar', () => 
 
   assert.ok(sim.sub.pos.z < startZ, 'sub should move forward along -Z');
   assert.ok(sim.sub.pos.y > startY, 'sub should rise when rise=1');
-  assert.ok(sim.stats.pelletsDropped >= 1, 'sub should drop food pellet');
-  assert.ok(sim.sonarCooldown > 0, 'sonar ping should start cooldown');
+  assert.ok(sim.distanceTraveled > 0, 'distance traveled should accumulate');
+  assert.equal(sim.sub.boosting, true, 'sub should report boosting state');
 });

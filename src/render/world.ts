@@ -1,27 +1,26 @@
 import { ACESFilmicToneMapping, PCFShadowMap, Scene, SRGBColorSpace, StereoCamera, Vector3, WebGLRenderer } from 'three';
 import { RENDER, WORLD } from '../core/config';
-import type { ReefLayout } from '../core/layout';
+import type { OpenWorld } from '../core/openWorld';
 import type { Sim } from '../core/sim';
-import type { Terrain } from '../core/terrain';
 import { ChaseCamera } from './camera';
+import { ChunkStreamer } from './chunkStreamer';
 import { Effects } from './effects';
 import { Environment } from './environment';
 import { FishRenderer } from './fishRenderer';
 import { Post } from './post';
-import { Reef } from './reef';
 import { globalUniforms, setFxFastMode } from './shared';
 import { Submarine } from './submarine';
 
 export type Quality = 'high' | 'low';
 
-/** Owns the WebGL renderer and every visual system; knows nothing about input or UI. */
+/** Owns the WebGL renderer and every streaming visual system for the seamless open ocean. */
 export class World {
   readonly renderer: WebGLRenderer;
   readonly scene = new Scene();
   readonly cam: ChaseCamera;
   readonly effects: Effects;
+  readonly chunks: ChunkStreamer;
   private readonly env: Environment;
-  private readonly reef: Reef;
   private readonly fish: FishRenderer;
   private readonly sub: Submarine;
   private readonly post: Post | null;
@@ -29,7 +28,7 @@ export class World {
   private pixelRatio: number;
   private night = 0;
   private nightTarget = 0;
-  private readonly terrain: Terrain;
+  private openWorld: OpenWorld;
   private readonly frameTimes: number[] = [];
   private adaptCooldown = 3;
   private width = 1;
@@ -39,20 +38,20 @@ export class World {
   private stereoMode = false;
   readonly quality: Quality;
   private readonly pixelCap: number;
-  private readonly projVec = new Vector3();
   private readonly camWorldPos = new Vector3();
-  private readonly attractTarget = new Vector3(-4, 10, -14);
+  private readonly attractTarget = new Vector3(0, 10, -18);
 
-  /** `pixelCap` caps the render resolution (e.g. ?scale=0.4 for software-GL test runs). */
-  constructor(canvas: HTMLCanvasElement, terrain: Terrain, layout: ReefLayout, quality: Quality, pixelCap?: number) {
+  constructor(canvas: HTMLCanvasElement, openWorld: OpenWorld, quality: Quality, pixelCap?: number) {
     this.quality = quality;
-    this.terrain = terrain;
+    this.openWorld = openWorld;
     const lowDetail = quality === 'low';
     setFxFastMode(lowDetail);
+
     this.renderer = new WebGLRenderer({ canvas, antialias: quality === 'high', powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local');
+
     const shadows = quality === 'high';
     this.renderer.shadowMap.enabled = shadows;
     this.renderer.shadowMap.type = PCFShadowMap;
@@ -64,17 +63,25 @@ export class World {
 
     this.cam = new ChaseCamera(1);
     this.stereoCam.eyeSep = 0.064;
-    this.env = new Environment(this.scene, terrain, shadows, lowDetail);
-    this.reef = new Reef(layout, shadows, lowDetail);
+    this.env = new Environment(this.scene, openWorld, shadows, lowDetail);
+    this.chunks = new ChunkStreamer(openWorld, shadows, lowDetail);
+    this.chunks.update(WORLD.spawn.x, WORLD.spawn.z, 0, 0, true);
     this.fish = new FishRenderer(shadows);
     this.sub = new Submarine(shadows, lowDetail);
-    this.effects = new Effects(layout, shadows, lowDetail);
-    this.scene.add(this.cam.rig, this.reef.group, this.fish.group, this.sub.root, this.effects.group);
+    this.effects = new Effects(lowDetail);
+    this.scene.add(this.cam.rig, this.chunks.group, this.fish.group, this.sub.root, this.effects.group);
 
-    // Scene passes render linear HDR into targets; OutputPass (or the direct render) applies ACES once.
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.06;
     this.post = quality === 'high' ? new Post(this.renderer, this.scene, this.cam.camera) : null;
+  }
+
+  /** Re-seeds the entire seamless open world in place without tearing down WebGL/XR. */
+  resetOpenWorld(openWorld: OpenWorld, subPos: Vector3): void {
+    this.openWorld = openWorld;
+    this.env.setOpenWorld(openWorld, subPos.x, subPos.z);
+    this.chunks.reset(openWorld, subPos.x, subPos.z);
+    this.firstFrame = true;
   }
 
   setFirstPerson(on: boolean): void {
@@ -123,7 +130,6 @@ export class World {
     return this.nightTarget > 0.5;
   }
 
-  /** Warm up shaders so the first dive does not hitch. */
   compile(): void {
     this.renderer.compile(this.scene, this.cam.camera);
   }
@@ -136,19 +142,21 @@ export class World {
     globalUniforms.uNight.value = this.night;
 
     if (attract) this.cam.attract(time, this.attractTarget);
-    else this.cam.update(sim.sub, this.terrain, frameDt, this.firstFrame, xrPresenting, levelHorizon);
+    else this.cam.update(sim.sub, this.openWorld, frameDt, this.firstFrame, xrPresenting, levelHorizon);
     this.firstFrame = attract;
 
-    this.env.update(this.night, sim.sub.pos, this.cam.getWorldPos(this.camWorldPos));
-    this.reef.update(time, this.night);
-    const vf = sim.veilfin.fish;
-    const vfAlpha = vf ? Math.min(1, 0.06 + vf.highlight * 0.5) * Math.max(0, 1 - sim.veilfin.leaving / 4) : 0;
-    this.fish.update(sim.fish, vf, vfAlpha, frameDt);
-    this.sub.update(sim.sub, time, this.night, levelHorizon);
+    this.chunks.update(sim.sub.pos.x, sim.sub.pos.z, time, this.night);
+    sim.setColliders(this.chunks.colliders);
+
+    this.env.update(this.night, sim.biomeSample, sim.sub.pos, this.cam.getWorldPos(this.camWorldPos), Math.max(0.001, frameDt));
+    this.fish.update(sim.fish, frameDt);
+
+    const effectiveNight = Math.min(1.4, this.night + (this.env.headlightScale - 0.45) * 0.65);
+    this.sub.update(sim.sub, time, Math.max(0, effectiveNight), levelHorizon);
     if (this.firstPerson || xrPresenting) {
       this.sub.updateCockpitHud(sim, time);
     }
-    this.effects.update(sim, frameDt, time, this.height * this.pixelRatio);
+    this.effects.update(sim, this.chunks.vents, sim.currentBiome, frameDt, time, this.height * this.pixelRatio);
     this.post?.setNight(this.night);
 
     if (xrPresenting) {
@@ -180,7 +188,6 @@ export class World {
     this.adapt(frameDt);
   }
 
-  /** Drop resolution when frames run long; recover slowly when there is headroom. */
   private adapt(dt: number): void {
     this.frameTimes.push(dt);
     if (this.frameTimes.length > 90) this.frameTimes.shift();
@@ -200,16 +207,6 @@ export class World {
       this.frameTimes.length = 0;
     }
     this.adaptCooldown = this.quality === 'low' ? 1.5 : 2;
-  }
-
-  /** Project a world point to CSS pixels (for floating labels). */
-  project(p: Vector3): { x: number; y: number; visible: boolean } {
-    const v = this.projVec.copy(p).project(this.cam.camera);
-    return { x: (v.x * 0.5 + 0.5) * this.width, y: (-v.y * 0.5 + 0.5) * this.height, visible: v.z >= -1 && v.z <= 1 };
-  }
-
-  burstAt(p: Vector3, n: number): void {
-    this.effects.burst(p, n);
   }
 
   get stats(): { calls: number; triangles: number; pixelRatio: number } {

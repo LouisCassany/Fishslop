@@ -1,107 +1,44 @@
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Group,
-  IcosahedronGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshStandardMaterial, Object3D,
-  Points, ShaderMaterial, SphereGeometry, Vector3,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Group, LineBasicMaterial,
+  LineSegments, Mesh, Points, ShaderMaterial, SphereGeometry, Vector3,
 } from 'three';
-import { COIN, FOOD } from '../core/config';
-import type { ReefLayout } from '../core/layout';
+import type { BiomeBlueprint } from '../core/biomes';
+import { WORLD } from '../core/config';
 import { createRng, range } from '../core/noise';
+import type { VentPlacement } from '../core/openWorld';
 import type { Sim } from '../core/sim';
 import { globalUniforms } from './shared';
 import { dotTexture } from './textures';
 
-const COIN_LOOK = [
-  { color: '#c77b3a', emissive: '#6a3000', metal: 0.9, rough: 0.35, size: 0.26 },
-  { color: '#dfe6ee', emissive: '#3a4a5a', metal: 1, rough: 0.2, size: 0.3 },
-  { color: '#ffcc3d', emissive: '#a86b00', metal: 1, rough: 0.18, size: 0.36 },
-  { color: '#fff4fb', emissive: '#c7a6ff', metal: 0.2, rough: 0.08, size: 0.34 },
-];
-
+/**
+ * Pure exploration atmospheric effects:
+ * - Submarine prop wash bubbles
+ * - Rising bubble plumes from active streamed hydrothermal vents
+ * - Ambient pulsing jellyfish that recycle infinitely around the sub and tint to the local biome
+ */
 export class Effects {
   readonly group = new Group();
-  private readonly pellets: InstancedMesh;
-  private readonly coins: InstancedMesh[];
-  private readonly pulseMeshes: Mesh[] = [];
-  private readonly pulseMat: ShaderMaterial;
   private readonly bubbles: Points;
   private readonly bubblePos: Float32Array;
   private readonly bubbleLife: Float32Array;
   private readonly bubbleVel: Float32Array;
   private bubbleCursor = 0;
-  private readonly jellies: { root: Group; bell: Mesh; tentacles: LineSegments; base: Vector3; phase: number; drift: Vector3 }[] = [];
-  private readonly jellyMat: ShaderMaterial;
-  private readonly d = new Object3D();
-  private readonly m = new Matrix4();
-  private readonly vents: ReefLayout['vents'];
+  private readonly jellies: {
+    root: Group;
+    bell: Mesh;
+    bellMat: ShaderMaterial;
+    tentacles: LineSegments;
+    tentMat: LineBasicMaterial;
+    base: Vector3;
+    phase: number;
+    drift: Vector3;
+    targetColor: Color;
+  }[] = [];
   private ventTimer = 0;
-
   private readonly behind = new Vector3();
-  private lastPelletCount = -1;
-  private readonly lastCoinCounts = [-1, -1, -1, -1];
 
-  constructor(layout: ReefLayout, shadows = true, lowDetail = false) {
-    this.vents = layout.vents;
-
-    const pelletMat = new MeshStandardMaterial({ color: '#d9823b', emissive: new Color('#7a2e05'), emissiveIntensity: 0.9, roughness: 0.6 });
-    this.pellets = new InstancedMesh(new IcosahedronGeometry(0.075, 0), pelletMat, FOOD.maxPellets);
-    this.pellets.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.pellets.count = 0;
-    this.pellets.frustumCulled = false;
-    this.group.add(this.pellets);
-
-    const coinGeo = new CylinderGeometry(1, 1, 0.16, lowDetail ? 14 : 28);
-    coinGeo.rotateX(Math.PI / 2);
-    const pearlGeo = new SphereGeometry(0.75, lowDetail ? 12 : 24, lowDetail ? 8 : 16);
-    this.coins = COIN_LOOK.map((look, tier) => {
-      const mat = new MeshStandardMaterial({
-        color: look.color, emissive: new Color(look.emissive), emissiveIntensity: 1.2, metalness: look.metal, roughness: look.rough,
-      });
-      const mesh = new InstancedMesh(tier === 3 ? pearlGeo : coinGeo, mat, COIN.maxCoins);
-      mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-      mesh.count = 0;
-      mesh.frustumCulled = false;
-      mesh.castShadow = shadows;
-      this.group.add(mesh);
-      return mesh;
-    });
-
-    // Sonar shell: a fresnel-lit sphere that fades as it expands.
-    this.pulseMat = new ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      blending: AdditiveBlending,
-      side: DoubleSide,
-      uniforms: { uFade: { value: 1 }, uColor: { value: new Color('#9cffb0') }, uTime: globalUniforms.uTime },
-      vertexShader: /* glsl */ `
-        varying vec3 vN; varying vec3 vV; varying vec3 vP;
-        void main() {
-          vP = position;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vV = normalize(-mv.xyz);
-          vN = normalize(normalMatrix * normal);
-          gl_Position = projectionMatrix * mv;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform float uFade; uniform vec3 uColor; uniform float uTime;
-        varying vec3 vN; varying vec3 vV; varying vec3 vP;
-        void main() {
-          float rim = pow(clamp(1.0 - abs(dot(vN, vV)), 0.0, 1.0), 2.5);
-          float lines = 0.75 + 0.25 * step(0.5, fract(vP.y * 6.0));
-          float a = rim * uFade * lines * 0.9;
-          gl_FragColor = vec4(uColor * a, a);
-        }`,
-    });
-    const pulseGeo = new SphereGeometry(1, lowDetail ? 24 : 48, lowDetail ? 12 : 24);
-    for (let i = 0; i < 3; i++) {
-      const pm = new Mesh(pulseGeo, this.pulseMat.clone());
-      pm.visible = false;
-      pm.renderOrder = 9;
-      this.pulseMeshes.push(pm);
-      this.group.add(pm);
-    }
-
-    // Bubble pool: ring buffer of points.
-    const n = lowDetail ? 220 : 700;
+  constructor(lowDetail = false) {
+    const n = lowDetail ? 220 : 620;
     this.bubblePos = new Float32Array(n * 3).fill(-999);
     this.bubbleLife = new Float32Array(n);
     this.bubbleVel = new Float32Array(n);
@@ -135,8 +72,9 @@ export class Effects {
     this.bubbles.renderOrder = 7;
     this.group.add(this.bubbles);
 
-    // Jellyfish: a pulsing translucent bell plus trailing tentacles.
-    this.jellyMat = new ShaderMaterial({
+    const rng = createRng(404);
+    const bellGeo = new SphereGeometry(0.7, lowDetail ? 14 : 26, lowDetail ? 8 : 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const jellyBase = new ShaderMaterial({
       transparent: true,
       depthWrite: false,
       blending: AdditiveBlending,
@@ -157,41 +95,45 @@ export class Effects {
         void main() {
           float rim = pow(clamp(1.0 - abs(dot(vN, vV)), 0.0, 1.0), 1.8);
           float veins = 0.7 + 0.3 * sin(atan(vN.x, vN.z) * 16.0);
-          float a = (rim * 0.8 + 0.12) * veins * (0.45 + uNight * 0.9);
+          float a = (rim * 0.8 + 0.14) * veins * (0.55 + uNight * 0.8);
           gl_FragColor = vec4(uColor * a, a);
         }`,
     });
-    const rng = createRng(404);
-    const bellGeo = new SphereGeometry(0.7, lowDetail ? 14 : 28, lowDetail ? 8 : 14, 0, Math.PI * 2, 0, Math.PI * 0.55);
-    const hues = ['#ff8fe0', '#8fd9ff', '#c7a2ff', '#ffc27a'];
-    const jellyCount = lowDetail ? 5 : 9;
+
+    const jellyCount = lowDetail ? 6 : 11;
     for (let i = 0; i < jellyCount; i++) {
       const root = new Group();
-      const mat = this.jellyMat.clone();
-      mat.uniforms.uNight = globalUniforms.uNight;
-      mat.uniforms.uTime = globalUniforms.uTime;
-      (mat.uniforms.uColor.value as Color).set(hues[i % hues.length]);
-      const bell = new Mesh(bellGeo, mat);
+      const bellMat = jellyBase.clone();
+      bellMat.uniforms.uNight = globalUniforms.uNight;
+      bellMat.uniforms.uTime = globalUniforms.uTime;
+      const bell = new Mesh(bellGeo, bellMat);
       const segs: number[] = [];
-      const strands = 10;
+      const strands = 9;
       for (let s = 0; s < strands; s++) {
         const a = (s / strands) * Math.PI * 2;
         const r = 0.45;
         const len = range(rng, 1.6, 3.2);
-        for (let k = 0; k < 8; k++) {
-          const y0 = -(k / 8) * len, y1 = -((k + 1) / 8) * len;
-          segs.push(Math.cos(a) * r * (1 - k * 0.06), y0, Math.sin(a) * r * (1 - k * 0.06));
-          segs.push(Math.cos(a) * r * (1 - (k + 1) * 0.06), y1, Math.sin(a) * r * (1 - (k + 1) * 0.06));
+        for (let k = 0; k < 7; k++) {
+          const y0 = -(k / 7) * len;
+          const y1 = -((k + 1) / 7) * len;
+          segs.push(Math.cos(a) * r * (1 - k * 0.07), y0, Math.sin(a) * r * (1 - k * 0.07));
+          segs.push(Math.cos(a) * r * (1 - (k + 1) * 0.07), y1, Math.sin(a) * r * (1 - (k + 1) * 0.07));
         }
       }
       const tgeo = new BufferGeometry();
       tgeo.setAttribute('position', new BufferAttribute(new Float32Array(segs), 3));
-      const tentacles = new LineSegments(tgeo, new LineBasicMaterial({ color: hues[i % hues.length], transparent: true, opacity: 0.4, blending: AdditiveBlending, depthWrite: false }));
+      const tentMat = new LineBasicMaterial({ color: '#ff8fe0', transparent: true, opacity: 0.42, blending: AdditiveBlending, depthWrite: false });
+      const tentacles = new LineSegments(tgeo, tentMat);
       root.add(bell, tentacles);
-      const base = new Vector3(range(rng, -50, 50), range(rng, 14, 30), range(rng, -50, 50));
+      const base = new Vector3(WORLD.spawn.x + range(rng, -50, 50), range(rng, 14, 30), WORLD.spawn.z + range(rng, -50, 50));
       root.position.copy(base);
-      root.scale.setScalar(range(rng, 0.7, 1.5));
-      this.jellies.push({ root, bell, tentacles, base, phase: range(rng, 0, 6.28), drift: new Vector3(range(rng, -1, 1), 0, range(rng, -1, 1)).normalize() });
+      root.scale.setScalar(range(rng, 0.72, 1.55));
+      this.jellies.push({
+        root, bell, bellMat, tentacles, tentMat, base,
+        phase: range(rng, 0, 6.28),
+        drift: new Vector3(range(rng, -1, 1), 0, range(rng, -1, 1)).normalize(),
+        targetColor: new Color('#ff8fe0'),
+      });
       this.group.add(root);
     }
   }
@@ -206,84 +148,35 @@ export class Effects {
     this.bubbleVel[i] = speed;
   }
 
-  /** Burst of bubbles, e.g. when a coin is banked. */
-  burst(pos: Vector3, count: number): void {
-    for (let k = 0; k < count; k++) {
-      this.spawnBubble(pos.x + (Math.random() - 0.5) * 0.8, pos.y + (Math.random() - 0.5) * 0.8, pos.z + (Math.random() - 0.5) * 0.8, 1.5 + Math.random() * 2);
-    }
-  }
-
-  update(sim: Sim, dt: number, time: number, pixelHeight: number): void {
-    const d = this.d;
-    // Pellets
-    const pellets = sim.pellets;
-    const pc = Math.min(pellets.length, FOOD.maxPellets);
-    for (let i = 0; i < pc; i++) {
-      const p = pellets[i];
-      d.position.copy(p.pos);
-      d.rotation.set(p.age * 2, p.age * 3, 0);
-      d.scale.setScalar(p.rest > 0 ? Math.max(0.01, 1 - p.rest / FOOD.restTime) : 1);
-      d.updateMatrix();
-      this.pellets.setMatrixAt(i, d.matrix);
-    }
-    this.pellets.count = pc;
-    if (pc > 0 || this.lastPelletCount !== 0) {
-      this.pellets.instanceMatrix.needsUpdate = true;
-    }
-    this.lastPelletCount = pc;
-
-    // Coins, grouped by metal
-    const counts = [0, 0, 0, 0];
-    for (const c of sim.coinList) {
-      const mesh = this.coins[c.tier];
-      const i = counts[c.tier]++;
-      const look = COIN_LOOK[c.tier];
-      const fade = c.age > COIN.lifetime - 5 ? Math.max(0.01, (COIN.lifetime - c.age) / 5) : 1;
-      const pulse = c.highlight > 0 ? 1 + Math.sin(time * 10) * 0.18 : 1;
-      d.position.copy(c.pos);
-      d.position.y += c.resting ? Math.sin(time * 2 + c.id) * 0.05 + 0.05 : 0;
-      d.rotation.set(c.resting ? 0.25 : 0, c.spin, 0);
-      d.scale.setScalar(look.size * fade * pulse);
-      d.updateMatrix();
-      mesh.setMatrixAt(i, d.matrix);
-    }
-    this.coins.forEach((m, t) => {
-      m.count = counts[t];
-      if (counts[t] > 0 || this.lastCoinCounts[t] !== 0) {
-        m.instanceMatrix.needsUpdate = true;
-      }
-      this.lastCoinCounts[t] = counts[t];
-    });
-
-    // Sonar shells
-    this.pulseMeshes.forEach((pm, i) => {
-      const p = sim.pulses[sim.pulses.length - 1 - i];
-      pm.visible = Boolean(p);
-      if (!p) return;
-      pm.position.copy(p.origin);
-      pm.scale.setScalar(Math.max(0.1, p.radius));
-      (pm.material as ShaderMaterial).uniforms.uFade.value = Math.pow(1 - p.radius / p.range, 1.5);
-    });
-
-    // Bubbles: prop wash, vents, then integrate.
+  update(sim: Sim, vents: readonly VentPlacement[], biome: BiomeBlueprint, dt: number, time: number, pixelHeight: number): void {
     const sub = sim.sub;
     const speed = sub.vel.length();
-    const wash = speed * (sub.boosting ? 14 : 5) * dt;
+    const wash = speed * (sub.boosting ? 15 : 5) * dt;
     this.behind.set(Math.sin(sub.heading) * 1.9, 0, Math.cos(sub.heading) * 1.9);
     for (let k = 0; k < Math.floor(wash + Math.random()); k++) {
-      this.spawnBubble(sub.pos.x + this.behind.x + (Math.random() - 0.5) * 0.5, sub.pos.y + (Math.random() - 0.5) * 0.5, sub.pos.z + this.behind.z + (Math.random() - 0.5) * 0.5, 1 + Math.random() * 1.5);
+      this.spawnBubble(
+        sub.pos.x + this.behind.x + (Math.random() - 0.5) * 0.5,
+        sub.pos.y + (Math.random() - 0.5) * 0.5,
+        sub.pos.z + this.behind.z + (Math.random() - 0.5) * 0.5,
+        1 + Math.random() * 1.5,
+      );
     }
+
     this.ventTimer -= dt;
-    if (this.ventTimer <= 0) {
-      this.ventTimer = 0.07;
-      for (const v of this.vents) this.spawnBubble(v.x + (Math.random() - 0.5) * 0.4, v.y + 1.3, v.z + (Math.random() - 0.5) * 0.4, 2 + Math.random() * 1.5);
+    if (this.ventTimer <= 0 && vents.length > 0) {
+      this.ventTimer = 0.09;
+      for (const v of vents) {
+        if ((v.x - sub.pos.x) ** 2 + (v.z - sub.pos.z) ** 2 > 72 * 72) continue;
+        this.spawnBubble(v.x + (Math.random() - 0.5) * 0.45, v.y + v.height + 0.1, v.z + (Math.random() - 0.5) * 0.45, 2 + Math.random() * 1.8);
+      }
     }
+
     for (let i = 0; i < this.bubbleLife.length; i++) {
       if (this.bubbleLife[i] <= 0) continue;
       this.bubbleLife[i] -= dt * 0.12;
       this.bubblePos[i * 3 + 1] += this.bubbleVel[i] * dt;
       this.bubblePos[i * 3] += Math.sin(time * 3 + i) * 0.3 * dt;
-      if (this.bubbleLife[i] <= 0 || this.bubblePos[i * 3 + 1] > 39.5) {
+      if (this.bubbleLife[i] <= 0 || this.bubblePos[i * 3 + 1] > WORLD.surfaceY - 0.5) {
         this.bubbleLife[i] = 0;
         this.bubblePos[i * 3 + 1] = -999;
       }
@@ -293,20 +186,35 @@ export class Effects {
     attrs.aLife.needsUpdate = true;
     (this.bubbles.material as ShaderMaterial).uniforms.uScale.value = pixelHeight * 0.6;
 
-    // Jellyfish drift and pulse.
-    for (const j of this.jellies) {
+    // Recycle jellyfish around the submarine & tint them gently toward the active biome palette.
+    const palette = biome.jellies;
+    const colorLerp = 1 - Math.exp(-dt * 1.2);
+    for (let idx = 0; idx < this.jellies.length; idx++) {
+      const j = this.jellies[idx];
+      j.targetColor.set(palette[idx % palette.length]);
+      (j.bellMat.uniforms.uColor.value as Color).lerp(j.targetColor, colorLerp);
+      j.tentMat.color.lerp(j.targetColor, colorLerp);
+
       const t = time * 0.9 + j.phase;
       const contract = Math.pow(Math.max(0, Math.sin(t)), 3);
       j.bell.scale.set(1 - contract * 0.25, 1 + contract * 0.18, 1 - contract * 0.25);
-      j.base.addScaledVector(j.drift, dt * 0.3);
-      j.base.y += contract * dt * 0.6 - dt * 0.12;
-      if (Math.abs(j.base.x) > 55) j.drift.x *= -1;
-      if (Math.abs(j.base.z) > 55) j.drift.z *= -1;
-      j.base.y = Math.min(32, Math.max(10, j.base.y));
+      j.base.addScaledVector(j.drift, dt * 0.32);
+      j.base.y += contract * dt * 0.55 - dt * 0.12;
+      j.base.y = Math.min(34, Math.max(10, j.base.y));
+
+      // Wrap far-behind jellies ahead into the new biome horizon.
+      const dx = j.base.x - sub.pos.x;
+      const dz = j.base.z - sub.pos.z;
+      if (dx * dx + dz * dz > 68 * 68) {
+        const ang = Math.atan2(dz, dx) + Math.PI + (Math.random() - 0.5) * 1.1;
+        const dist = 42 + Math.random() * 20;
+        j.base.x = sub.pos.x + Math.cos(ang) * dist;
+        j.base.z = sub.pos.z + Math.sin(ang) * dist;
+      }
+
       j.root.position.copy(j.base);
       j.tentacles.rotation.y = Math.sin(t * 0.5) * 0.3;
       j.tentacles.scale.y = 1 + contract * 0.1;
     }
-    void this.m;
   }
 }

@@ -1,7 +1,7 @@
 import { Group, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { RENDER, WORLD } from '../core/config';
 import type { Sub } from '../core/sim';
-import type { Terrain } from '../core/terrain';
+import type { TerrainSampler } from '../core/terrain';
 import { clampFpvLook, computeCockpitEyeWorld } from '../core/xrMath';
 
 /**
@@ -79,7 +79,7 @@ export class ChaseCamera {
     return this.camera.getWorldPosition(out);
   }
 
-  update(sub: Sub, terrain: Terrain, dt: number, snap = false, xrPresenting = false, levelHorizon = false): void {
+  update(sub: Sub, terrain: TerrainSampler, dt: number, snap = false, xrPresenting = false, levelHorizon = false): void {
     this.subHeading = sub.heading;
     this.idle += dt;
 

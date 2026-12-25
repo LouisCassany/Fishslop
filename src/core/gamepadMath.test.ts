@@ -25,7 +25,7 @@ test('applyAxisDeadzone zeros drift inside deadzone and rescales smoothly', () =
   assert.ok(Math.abs(mid - 0.5) < 1e-6);
 });
 
-test('mapGamepadSnapshot maps 8BitDo left stick, D-Pad fallback, depth triggers, and feed/boost', () => {
+test('mapGamepadSnapshot maps 8BitDo left stick, D-Pad fallback, depth triggers, and boost', () => {
   const padStick = makePad({ axes: [0.58, 0, 0, 0] });
   const r1 = mapGamepadSnapshot(padStick);
   assert.ok(Math.abs(r1.moveX - 0.5) < 1e-6);
@@ -40,13 +40,11 @@ test('mapGamepadSnapshot maps 8BitDo left stick, D-Pad fallback, depth triggers,
   padDpad.buttons[12] = { pressed: true, value: 1 }; // Up
   padDpad.buttons[14] = { pressed: true, value: 1 }; // Left
   padDpad.buttons[5] = { pressed: true, value: 1 };  // RB rise
-  padDpad.buttons[7] = { pressed: false, value: 0.6 }; // RT analog feed
-  padDpad.buttons[1] = { pressed: true, value: 1 };  // B boost
+  padDpad.buttons[7] = { pressed: false, value: 0.6 }; // RT analog boost
   const r2 = mapGamepadSnapshot(padDpad);
   assert.ok(Math.abs(r2.moveX + Math.SQRT1_2) < 1e-5);
   assert.ok(Math.abs(r2.moveY - Math.SQRT1_2) < 1e-5);
   assert.equal(r2.rise, 1);
-  assert.equal(r2.feed, true);
   assert.equal(r2.boost, true);
 
   // LT dives
@@ -54,6 +52,13 @@ test('mapGamepadSnapshot maps 8BitDo left stick, D-Pad fallback, depth triggers,
   padDive.buttons[6] = { pressed: false, value: 0.8 };
   const r3 = mapGamepadSnapshot(padDive);
   assert.ok(Math.abs(r3.rise + 0.8) < 1e-6);
+
+  // A, B, or L3 also boost
+  for (const idx of [0, 1, 10]) {
+    const p = makePad();
+    p.buttons[idx] = { pressed: true, value: 1 };
+    assert.equal(mapGamepadSnapshot(p).boost, true);
+  }
 });
 
 test('mapGamepadSnapshot handles right stick axis 3 and non-standard D-Input axis 5', () => {
@@ -68,27 +73,27 @@ test('mapGamepadSnapshot handles right stick axis 3 and non-standard D-Input axi
   assert.equal(rD.lookY, 1);
 });
 
-test('mapGamepadSnapshot fires edge-triggered actions once per press', () => {
+test('mapGamepadSnapshot fires edge-triggered exploration actions once per press', () => {
   const pad = makePad();
-  pad.buttons[2] = { pressed: true, value: 1 }; // X -> sonar
+  pad.buttons[2] = { pressed: true, value: 1 }; // X -> nextWorld
   pad.buttons[3] = { pressed: true, value: 1 }; // Y -> view
   pad.buttons[9] = { pressed: true, value: 1 }; // Start -> pause + confirm
-  pad.buttons[8] = { pressed: true, value: 1 }; // Select -> shop
+  pad.buttons[8] = { pressed: true, value: 1 }; // Select -> compass
   pad.buttons[11] = { pressed: true, value: 1 }; // R3 -> night
 
   const first = mapGamepadSnapshot(pad);
-  assert.equal(first.justPressed.sonar, true);
+  assert.equal(first.justPressed.nextWorld, true);
   assert.equal(first.justPressed.view, true);
   assert.equal(first.justPressed.pause, true);
-  assert.equal(first.justPressed.shop, true);
+  assert.equal(first.justPressed.compass, true);
   assert.equal(first.justPressed.night, true);
   assert.equal(first.justPressed.confirm, true);
 
   const held = mapGamepadSnapshot(pad, first.nextButtons);
-  assert.equal(held.justPressed.sonar, false);
+  assert.equal(held.justPressed.nextWorld, false);
   assert.equal(held.justPressed.view, false);
   assert.equal(held.justPressed.pause, false);
-  assert.equal(held.justPressed.shop, false);
+  assert.equal(held.justPressed.compass, false);
   assert.equal(held.justPressed.night, false);
   assert.equal(held.justPressed.confirm, false);
 });
@@ -99,7 +104,6 @@ test('xrMath computes cockpit eye position, clamps FPV look, and yields unit gyr
   assert.ok(Math.abs(eye.y - (-5 + COCKPIT_LOCAL_EYE.y * 0.85)) < 1e-6);
   assert.ok(Math.abs(eye.z - (20 + COCKPIT_LOCAL_EYE.z * 0.85)) < 1e-6);
 
-  // Nonzero heading, pitch, bank: verify exact match to root(Y) * scale(0.85) * body(YXZ)
   const eyeRot = computeCockpitEyeWorld(new Vector3(3, 12, -7), 0.7, 0.25, -0.35, new Vector3());
   const expected = COCKPIT_LOCAL_EYE.clone()
     .applyEuler(new Euler(0.25 * 0.4, 0, -0.35 * 0.3, 'YXZ'))

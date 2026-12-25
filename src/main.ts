@@ -1,16 +1,13 @@
 import './style.css';
 import { Audio } from './audio/audio';
-import { SIM, STORAGE_KEYS, TIERS, VEILFIN, type UpgradeId } from './core/config';
-import { generateLayout } from './core/layout';
-import { createLocalStore } from './core/save';
+import { BIOME_BLUEPRINTS } from './core/biomes';
+import { SIM, STORAGE_KEYS, SUB } from './core/config';
+import { OpenWorld } from './core/openWorld';
 import { idleInput, Sim, type GameEvent } from './core/sim';
-import { getSpecies } from './core/species';
-import { Terrain } from './core/terrain';
 import { Input, type Action } from './input/input';
 import { World, type Quality } from './render/world';
 import { XrController } from './render/xr';
-import { fmt, Hud } from './ui/hud';
-import { Shop } from './ui/shop';
+import { Hud } from './ui/hud';
 import { bindTouch } from './ui/touch';
 
 type Mode = 'title' | 'playing' | 'paused';
@@ -88,6 +85,14 @@ function detectTouchDefault(settings: Settings): boolean {
   );
 }
 
+function parseSeed(params: URLSearchParams): number {
+  const raw = params.get('seed');
+  if (raw !== null && /^-?\d+$/.test(raw.trim())) {
+    return Number.parseInt(raw.trim(), 10) | 0;
+  }
+  return 4242;
+}
+
 function boot(): void {
   const gl = webglAvailable();
   if (!gl.ok) {
@@ -97,24 +102,27 @@ function boot(): void {
     return;
   }
 
-  const terrain = new Terrain();
-  const layout = generateLayout(terrain);
-  const store = createLocalStore(STORAGE_KEYS.save, storage());
-  const saved = store.load();
-  let sim = saved ? Sim.fromSave(terrain, layout.colliders, saved) : Sim.newGame(terrain, layout.colliders);
+  const params = new URLSearchParams(location.search);
+  const quality = pickQuality(gl.software);
+  const lowDetail = quality === 'low';
   const settings = loadSettings();
 
+  let openWorld = new OpenWorld(parseSeed(params));
+  let sim = new Sim(openWorld, lowDetail);
+
   const canvas = el<HTMLCanvasElement>('scene');
-  const params = new URLSearchParams(location.search);
   const scale = Number(params.get('scale'));
-  const world = new World(canvas, terrain, layout, pickQuality(gl.software), scale >= 0.2 && scale <= 2 ? scale : undefined);
+  const world = new World(canvas, openWorld, quality, scale >= 0.2 && scale <= 2 ? scale : undefined);
   world.setNight(settings.night);
 
   const audio = new Audio();
   audio.setMuted(settings.muted);
+  audio.setBiomeTone(sim.currentBiome.droneHz);
   const hud = new Hud();
   const xr = new XrController();
   void xr.probeNativeSupport();
+
+  const worldFade = el('world-fade');
 
   let mode: Mode = 'title';
   const setMode = (next: Mode) => {
@@ -137,44 +145,85 @@ function boot(): void {
 
   let time = 0;
   let acc = 0;
-  let autosave: number = SIM.autosaveInterval;
-  const tips = { coinSeen: false, shopHinted: false };
-  let returning = saved !== null;
-  const growToastAt = new Map<string, number>();
+  let transitioning = false;
 
-  const persist = () => {
-    if (mode === 'title' && !saved) return;
-    store.save(sim.toSave());
+  // ---------------------------------------------------------------- compass modal
+  const compassModal = el('compass-modal');
+  const compassGrid = el('compass-grid');
+  const compassSeed = el('compass-seed');
+
+  const renderCompass = () => {
+    const cruiseSpeed = SUB.thrust / SUB.drag; // ~9 m/s
+    const nearby = sim.getNearbyBiomes(BIOME_BLUEPRINTS.length);
+    compassSeed.textContent = `Ocean #${Math.abs(openWorld.seed)} · ${sim.discoveredBiomes.size}/${BIOME_BLUEPRINTS.length} explored`;
+    compassGrid.innerHTML = nearby.map((d) => {
+      const visited = sim.discoveredBiomes.has(d.biome.id);
+      const isCurrent = d.biome.id === sim.currentBiome.id;
+      const dist = Math.round(d.dist);
+      const eta = Math.max(1, Math.round(d.dist / cruiseSpeed));
+      const etaLabel = isCurrent ? 'Here now' : `${d.cardinal} ${dist}m · ~${eta}s`;
+      return `
+        <div class="compass-card${isCurrent ? ' current' : ''}${visited ? ' visited' : ''}">
+          <div class="compass-card-top">
+            <span class="compass-swatch" style="background:${d.biome.swatch};border-color:${d.biome.accent}"></span>
+            <span class="compass-bearing">${isCurrent ? 'HERE' : `${d.cardinal} ${Math.round(d.bearingDeg)}°`}</span>
+          </div>
+          <h3>${d.biome.label}</h3>
+          <p>${d.biome.tagline}</p>
+          <div class="compass-meta">
+            <span>${etaLabel}</span>
+            ${visited ? '<span class="compass-check">Visited</span>' : '<span>Uncharted</span>'}
+          </div>
+        </div>
+      `;
+    }).join('');
   };
 
-  // ---------------------------------------------------------------- shop
-  const shop = new Shop(
-    (id) => {
-      const r = sim.buySpecies(id);
-      if (r.ok) persist();
-      else hud.toast(r.reason === 'full' ? 'The reef is full.' : 'Not enough coins yet.');
-    },
-    (id: UpgradeId) => {
-      const r = sim.buyUpgrade(id);
-      if (r.ok) persist();
-    },
-    () => closeShop(),
-  );
-
-  function openShop(): void {
+  const openCompass = () => {
     if (mode !== 'playing') return;
+    closePadModal();
     audio.click();
     input.enabled = false;
     input.clear();
-    shop.open(sim);
-  }
+    renderCompass();
+    compassModal.hidden = false;
+    el('btn-compass-close').focus();
+  };
 
-  function closeShop(): void {
-    if (!shop.isOpen) return;
-    shop.close();
+  const closeCompass = () => {
+    if (compassModal.hidden) return;
+    compassModal.hidden = true;
     if (mode === 'playing' && padModal.hidden) input.enabled = true;
     canvas.focus?.();
-  }
+  };
+
+  el('btn-compass').addEventListener('click', () => (compassModal.hidden ? openCompass() : closeCompass()));
+  el('btn-compass-close').addEventListener('click', closeCompass);
+
+  const generateNewOcean = () => {
+    if (transitioning || mode === 'title') return;
+    transitioning = true;
+    closeCompass();
+    closePadModal();
+    if (mode === 'paused') resume();
+    audio.click();
+    input.clear();
+    worldFade.classList.add('active');
+    window.setTimeout(() => {
+      const nextSeed = ((Math.random() * 999999) | 0) + 1;
+      openWorld = new OpenWorld(nextSeed);
+      sim = new Sim(openWorld, lowDetail);
+      world.resetOpenWorld(openWorld, sim.sub.pos);
+      audio.setBiomeTone(sim.currentBiome.droneHz);
+      hud.update(sim);
+      worldFade.classList.remove('active');
+      transitioning = false;
+      hud.toast(`Charted new ocean <b>#${nextSeed}</b>. Seven biomes surround you.`, 'accent', 4200);
+    }, 320);
+  };
+
+  el('btn-new-world').addEventListener('click', generateNewOcean);
+  el('btn-compass-new').addEventListener('click', generateNewOcean);
 
   // ---------------------------------------------------------------- controller modal
   const padModal = el('pad-modal');
@@ -199,7 +248,7 @@ function boot(): void {
 
   const openPadModal = () => {
     if (mode !== 'playing') return;
-    closeShop();
+    closeCompass();
     audio.click();
     input.enabled = false;
     input.clear();
@@ -212,7 +261,7 @@ function boot(): void {
   const closePadModal = () => {
     if (padModal.hidden) return;
     padModal.hidden = true;
-    if (mode === 'playing' && !shop.isOpen) input.enabled = true;
+    if (mode === 'playing' && compassModal.hidden) input.enabled = true;
     canvas.focus?.();
   };
 
@@ -229,17 +278,9 @@ function boot(): void {
   const title = el('title');
   const pauseScreen = el('pause');
   const diveBtn = el<HTMLButtonElement>('btn-dive');
-  const newBtn = el<HTMLButtonElement>('btn-new');
 
-  function refreshTitle(): void {
-    const hasSave = returning;
-    diveBtn.disabled = false;
-    diveBtn.textContent = hasSave ? 'Continue dive' : 'Dive in';
-    newBtn.hidden = !hasSave;
-    const note = el('save-note');
-    note.hidden = !hasSave;
-    note.textContent = hasSave ? `${sim.fish.length} fish · ${fmt(sim.coins)} coins · ${TIERS[sim.tier].name}` : '';
-  }
+  diveBtn.disabled = false;
+  diveBtn.textContent = 'Begin dive';
 
   function dive(skipFade = false): void {
     if (mode !== 'title') return;
@@ -258,47 +299,36 @@ function boot(): void {
     setMode('playing');
     input.enabled = true;
     hud.update(sim);
-    if (!returning) {
+    if (!skipFade) {
       if (input.gamepad.connected) {
-        hud.toast(`Controller ready (${input.gamepad.connected.id}). Press <b>Y</b> for cockpit view.`, 'phosphor', 5500);
+        hud.toast(`Controller ready. <b>Y</b> for cockpit view · <b>Select</b> for compass.`, 'accent', 5200);
       } else if (touchMode) {
-        hud.toast('Hold <b>Feed</b> to drop food. Hungry fish come to you.', '', 6000);
-        window.setTimeout(() => hud.toast('Swipe screen to look, pinch to zoom. Tap the eye icon for cockpit view.', '', 5000), 2500);
+        hud.toast('Sail any direction — a new biome lies ~30 seconds away.', 'accent', 5000);
       } else {
-        hud.toast('Hold <b>Space</b> to drop food. Press <b>V</b> for 1st-person cockpit.', '', 6000);
-        window.setTimeout(() => hud.toast('Drag to look around. <b>E</b> / <b>Q</b> to rise and dive.', '', 5000), 2500);
+        hud.toast('Sail any direction — <b>B</b> opens the biome compass, <b>V</b> toggles cockpit.', 'accent', 5200);
       }
-    } else {
-      hud.toast(`Welcome back. ${sim.fish.length} fish are waiting.`);
     }
-  }
-
-  function newReef(): void {
-    store.clear();
-    returning = false;
-    sim = Sim.newGame(terrain, layout.colliders);
-    tips.coinSeen = false;
-    tips.shopHinted = false;
   }
 
   function pause(): void {
     if (mode !== 'playing') return;
-    closeShop();
+    closeCompass();
     closePadModal();
     if (xr.isActive) void xr.exit(world);
     setMode('paused');
     input.enabled = false;
     input.clear();
-    persist();
     audio.suspend();
-    const s = sim.stats;
+    const distKm = sim.distanceTraveled >= 1000
+      ? `${(sim.distanceTraveled / 1000).toFixed(2)} km`
+      : `${Math.round(sim.distanceTraveled)} m`;
     el('stats').innerHTML = [
-      ['Coins banked', fmt(sim.totalEarned)],
-      ['Residents', String(sim.fish.length)],
-      ['Pellets dropped', fmt(s.pelletsDropped)],
-      ['Veilfins fed', String(s.veilfinsFed)],
-      ['Reef', TIERS[sim.tier].name],
-      ['Time underwater', `${Math.floor(s.playTime / 60)} min`],
+      ['Current biome', sim.currentBiome.label],
+      ['Discovered', `${sim.discoveredBiomes.size} / ${BIOME_BLUEPRINTS.length}`],
+      ['Distance sailed', distKm],
+      ['Ocean seed', `#${Math.abs(openWorld.seed)}`],
+      ['Wildlife near', `${sim.speciesHereCount} species`],
+      ['Time underwater', `${Math.max(1, Math.floor(sim.playTime / 60))} min`],
     ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
     pauseScreen.hidden = false;
     el('btn-resume').focus();
@@ -312,30 +342,12 @@ function boot(): void {
     audio.resume();
   }
 
-  const resetBtn = el<HTMLButtonElement>('btn-reset');
-  let resetArmed = false;
-  resetBtn.addEventListener('click', () => {
-    if (!resetArmed) {
-      resetArmed = true;
-      resetBtn.textContent = 'Tap again to erase this reef';
-      window.setTimeout(() => { resetArmed = false; resetBtn.textContent = 'Start a new reef'; }, 3500);
-      return;
-    }
-    resetArmed = false;
-    resetBtn.textContent = 'Start a new reef';
-    newReef();
-    resume();
-    hud.toast('Fresh reef. Six tetras and two clownfish are yours.');
+  el('btn-reset').addEventListener('click', () => {
+    generateNewOcean();
   });
 
   diveBtn.addEventListener('click', () => dive(false));
-  newBtn.addEventListener('click', () => {
-    newReef();
-    refreshTitle();
-    dive(false);
-  });
   el('btn-resume').addEventListener('click', resume);
-  el('btn-dock').addEventListener('click', () => (shop.isOpen ? closeShop() : openShop()));
   el('btn-pause').addEventListener('click', pause);
 
   const viewBtn = el('btn-view');
@@ -362,7 +374,7 @@ function boot(): void {
   viewBtn.addEventListener('click', toggleView);
   syncViewUi();
 
-  xr.onMessage = (msg, kind) => hud.toast(msg, kind ?? '', 4500);
+  xr.onMessage = (msg, kind) => hud.toast(msg, kind ? 'accent' : '', 4500);
   xr.onStateChange = (xrMode) => {
     document.body.dataset.xr = xrMode;
     xrBtn.setAttribute('aria-pressed', String(xrMode !== 'off'));
@@ -439,23 +451,26 @@ function boot(): void {
   // ---------------------------------------------------------------- input
   const onAction = (a: Action) => {
     switch (a) {
-      case 'shop':
-        if (shop.isOpen) closeShop();
-        else openShop();
+      case 'compass':
+        if (compassModal.hidden) openCompass();
+        else closeCompass();
+        break;
+      case 'new-world':
+        if (mode !== 'title') generateNewOcean();
         break;
       case 'pause':
         if (!padModal.hidden) closePadModal();
-        else if (shop.isOpen) closeShop();
+        else if (!compassModal.hidden) closeCompass();
         else if (mode === 'playing') pause();
         else if (mode === 'paused') resume();
         break;
       case 'night': if (mode !== 'title') toggleNight(); break;
       case 'mute': toggleMute(); break;
       case 'view': if (mode === 'playing') toggleView(); break;
-      case 'sonar': input.queueSonar(); break;
       case 'confirm':
         if (mode === 'title') dive(false);
         else if (!padModal.hidden) closePadModal();
+        else if (!compassModal.hidden) closeCompass();
         else if (mode === 'paused') resume();
         break;
     }
@@ -470,22 +485,20 @@ function boot(): void {
   input.gamepad.onConnectionChange = (pad) => {
     syncGamepadUi(pad?.id ?? null);
     if (pad) {
-      hud.toast(`Bluetooth controller connected: <b>${pad.id}</b>`, 'phosphor', 4500);
+      hud.toast(`Bluetooth controller connected: <b>${pad.id}</b>`, 'accent', 4500);
     } else {
       hud.toast('Controller disconnected.');
     }
   };
   syncGamepadUi(input.gamepad.refreshActive()?.id ?? null);
-  bindTouch(input, () => input.queueSonar());
+  bindTouch(input);
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       input.clear();
-      persist();
       if (mode === 'playing') pause();
     }
   });
-  window.addEventListener('pagehide', persist);
 
   let contextLost = false;
   canvas.addEventListener('webglcontextlost', (e) => {
@@ -498,59 +511,18 @@ function boot(): void {
 
   // ---------------------------------------------------------------- events → feedback
   const handle = (e: GameEvent) => {
-    switch (e.type) {
-      case 'feed': audio.feed(); break;
-      case 'eat': audio.eat(); break;
-      case 'drop':
-        if (!tips.coinSeen) {
-          tips.coinSeen = true;
-          hud.toast('A fed fish dropped a coin. Swim close to collect it.');
-        }
-        break;
-      case 'coin': {
-        audio.coin(e.tier);
-        if (e.tier >= 2) input.gamepad.rumble(110, 0.3, 0.15);
-        const p = world.project(sim.sub.pos);
-        if (p.visible && xr.mode !== 'gyro-stereo') hud.floater(`+${e.value}`, p.x, p.y, e.tier >= 3);
-        world.burstAt(sim.sub.pos, 6);
-        if (!tips.shopHinted && sim.coins >= sim.priceOf('clown')) {
-          tips.shopHinted = true;
-          hud.toast(touchMode ? 'You can afford a new fish. Tap <b>The dock</b>.' : 'You can afford a new fish. Open <b>the dock</b> with <b>B</b>.', '', 5000);
-        }
-        break;
-      }
-      case 'grow': {
-        const last = growToastAt.get(e.species) ?? -99;
-        if (time - last > 25) {
-          growToastAt.set(e.species, time);
-          hud.toast(`Your ${getSpecies(e.species).name.toLowerCase()} is growing. Bigger fish pay more.`);
-        }
-        break;
-      }
-      case 'sonar':
-        audio.sonar();
-        input.gamepad.rumble(180, 0.45, 0.2);
-        break;
-      case 'veilfin-appear':
-        audio.veilfin();
-        hud.toast(touchMode ? 'Something pale is circling the reef. Tap <b>Ping</b> to see it.' : 'Something pale is circling the reef. Ping sonar with <b>F</b> to see it.', 'phosphor', 6000);
-        break;
-      case 'veilfin-fed':
-        input.gamepad.rumble(280, 0.7, 0.4);
-        hud.toast(`The Veilfin took the food and left a pearl worth <b>${VEILFIN.reward}</b>.`, 'legend', 6000);
-        break;
-      case 'tier':
-        audio.tierUp();
-        hud.toast(`${TIERS[e.index].name} reached. New residents at the dock.`, 'legend', 5500);
-        break;
-      case 'purchase':
-        audio.purchase(e.legendary);
-        hud.toast(e.legendary ? 'The Slopfish has arrived. The reef will never be the same.' : `${e.what} ${e.upgrade ? 'upgraded' : 'joined the reef'}.`, e.legendary ? 'legend' : '');
-        break;
-      case 'hopper-empty':
-        audio.empty();
-        hud.flashEmptyHopper();
-        break;
+    if (e.type === 'biome-enter') {
+      audio.setBiomeTone(e.biome.droneHz);
+      audio.biomeChime(e.biome.droneHz, e.firstVisit);
+      input.gamepad.rumble(e.firstVisit ? 220 : 120, e.firstVisit ? 0.35 : 0.18, 0.15);
+      hud.toast(
+        e.firstVisit
+          ? `Discovered <b>${e.biome.label}</b> — ${e.biome.tagline}`
+          : `Entered <b>${e.biome.label}</b>`,
+        'accent',
+        4800,
+      );
+      if (!compassModal.hidden) renderCompass();
     }
   };
 
@@ -611,7 +583,7 @@ function boot(): void {
       return;
     }
 
-    if (mode === 'title' || mode === 'paused' || shop.isOpen || !padModal.hidden) {
+    if (mode === 'title' || mode === 'paused' || !compassModal.hidden || !padModal.hidden) {
       input.pollMenuGamepad();
     }
 
@@ -636,18 +608,10 @@ function boot(): void {
 
     if (mode === 'playing') {
       audio.tick(dt, sim.sub.vel.length(), sim.sub.boosting);
-      if (world.quality === 'high') hud.drawScope(sim, time);
       hudTimer -= dt;
       if (hudTimer <= 0) {
-        hudTimer = 1 / 15;
-        if (world.quality === 'low') hud.drawScope(sim, time);
+        hudTimer = 1 / 12;
         hud.update(sim);
-        shop.render(sim);
-      }
-      autosave -= dt;
-      if (autosave <= 0) {
-        autosave = SIM.autosaveInterval;
-        persist();
       }
     }
 
@@ -657,22 +621,44 @@ function boot(): void {
   void rafId;
   void timerId;
   rafId = requestAnimationFrame((t) => stepLoop(t, false));
-  refreshTitle();
   if (params.get('autostart') === '1') dive(true);
 
-  // Test/debug hook: read-only views plus the same actions the UI performs.
+  const teleport = (x: number, z: number) => {
+    const viewZ = z + 26;
+    const floor = openWorld.heightAt(x, viewZ);
+    sim.sub.pos.set(x, Math.max(floor + 9, 14), viewZ);
+    sim.sub.heading = 0;
+    sim.sub.vel.set(0, 0, 0);
+    // Re-center streamed chunks synchronously & seed native wildlife for immediate inspection.
+    world.chunks.update(x, viewZ, time, world.isNight ? 1 : 0, true);
+    sim.setColliders(world.chunks.colliders);
+    const sample = openWorld.sampleBiome(x, z);
+    sim.biomeSample = sample;
+    sim.currentBiome = sample.primary;
+    sim.discoveredBiomes.add(sample.primary.id);
+    sim.fish = [];
+    // Populate local wildlife around the new coordinate.
+    for (let i = 0; i < sim.maxFish; i++) {
+      sim.step(idle, SIM.step, true);
+    }
+    audio.setBiomeTone(sample.primary.droneHz);
+    hud.update(sim);
+    if (!compassModal.hidden) renderCompass();
+  };
+
   (window as unknown as { __fishslop: unknown }).__fishslop = {
     get sim() { return sim; },
+    get world() { return world; },
+    get openWorld() { return openWorld; },
     get mode() { return mode; },
-    get shopOpen() { return shop.isOpen; },
     get quality() { return world.quality; },
     get render() { return world.stats; },
     get night() { return world.isNight; },
-    get world() { return world; },
     get touchMode() { return touchMode; },
     get firstPerson() { return world.isFirstPerson; },
     get xrMode() { return xr.mode; },
     get gamepad() { return input.gamepad.connected; },
+    teleport,
   };
 }
 
@@ -683,6 +669,6 @@ try {
   const e = document.getElementById('webgl-error');
   if (e) {
     e.hidden = false;
-    e.textContent = 'The reef failed to load. Reload the page to try again.';
+    e.textContent = 'The ocean failed to load. Reload the page to try again.';
   }
 }

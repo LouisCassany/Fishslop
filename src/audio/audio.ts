@@ -1,11 +1,9 @@
 /**
- * Procedural sound: every sound is synthesised with WebAudio, so the game
- * ships zero audio files. Starts only after a user gesture (browser policy).
+ * Procedural WebAudio soundscape for open-world underwater exploration.
+ * Zero audio files shipped. Gently shifts its harmonic drone per biome.
  */
 
 type Ctx = AudioContext;
-
-const NOTES = [523.25, 659.25, 783.99, 1046.5]; // C5 E5 G5 C6 — one per coin metal
 
 export class Audio {
   private ctx: Ctx | null = null;
@@ -15,10 +13,10 @@ export class Audio {
   private engineOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
+  private readonly droneOscs: { osc: OscillatorNode; mult: number }[] = [];
+  private currentDroneHz = 55;
   private muted = false;
-  private lastEat = 0;
-  private lastFeed = 0;
-  private moanTimer = 25;
+  private moanTimer = 28;
 
   get ready(): boolean {
     return this.ctx !== null;
@@ -75,6 +73,17 @@ export class Audio {
     void this.ctx?.resume();
   }
 
+  /** Smoothly cross-fades the underwater drone pitch to match the current biome. */
+  setBiomeTone(hz: number): void {
+    this.currentDroneHz = hz;
+    const ctx = this.ctx;
+    if (!ctx || !this.droneOscs.length) return;
+    const t = ctx.currentTime;
+    for (const d of this.droneOscs) {
+      d.osc.frequency.setTargetAtTime(hz * d.mult, t, 2.2);
+    }
+  }
+
   private impulse(seconds: number, decay: number): AudioBuffer {
     const ctx = this.ctx!;
     const len = Math.floor(ctx.sampleRate * seconds);
@@ -102,7 +111,7 @@ export class Audio {
     return buf;
   }
 
-  /** Deep-water bed: brown noise swell + a quiet two-note drone. */
+  /** Deep-water bed: brown noise swell + a quiet harmonic drone tuned to the biome. */
   private ambience(): void {
     const ctx = this.ctx!;
     const src = ctx.createBufferSource();
@@ -121,15 +130,16 @@ export class Audio {
     src.connect(lp).connect(g).connect(this.master!);
     src.start();
     lfo.start();
-    for (const [f, v] of [[55, 0.035], [82.41, 0.025], [110.3, 0.012]] as const) {
+    for (const [mult, v] of [[1, 0.036], [1.498, 0.024], [2.005, 0.012]] as const) {
       const o = ctx.createOscillator();
       o.type = 'sine';
-      o.frequency.value = f;
+      o.frequency.value = this.currentDroneHz * mult;
       const og = ctx.createGain();
       og.gain.value = v;
       o.connect(og).connect(this.master!);
       o.connect(og).connect(this.reverb!);
       o.start();
+      this.droneOscs.push({ osc: o, mult });
     }
   }
 
@@ -155,10 +165,10 @@ export class Audio {
     const s = Math.min(1, speed / 14);
     this.engineOsc.frequency.setTargetAtTime(38 + s * 38 + (boosting ? 18 : 0), t, 0.2);
     this.engineFilter.frequency.setTargetAtTime(140 + s * 420, t, 0.2);
-    this.engineGain.gain.setTargetAtTime(0.02 + s * 0.09, t, 0.25);
+    this.engineGain.gain.setTargetAtTime(0.02 + s * 0.085, t, 0.25);
     this.moanTimer -= dt;
     if (this.moanTimer <= 0) {
-      this.moanTimer = 40 + Math.random() * 40;
+      this.moanTimer = 38 + Math.random() * 42;
       this.whale();
     }
   }
@@ -192,57 +202,24 @@ export class Audio {
     o.frequency.linearRampToValueAtTime(130, t + 4);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.05, t + 1.2);
+    g.gain.exponentialRampToValueAtTime(0.048, t + 1.2);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 4.2);
     o.connect(g).connect(this.reverb);
     o.start(t);
     o.stop(t + 4.4);
   }
 
-  feed(): void {
-    const now = performance.now();
-    if (now - this.lastFeed < 90) return;
-    this.lastFeed = now;
-    this.tone(420 + Math.random() * 120, 0.12, { glide: 160, gain: 0.08 });
-  }
-
-  eat(): void {
-    const now = performance.now();
-    if (now - this.lastEat < 70) return;
-    this.lastEat = now;
-    this.tone(900 + Math.random() * 400, 0.07, { glide: 1500, gain: 0.05, type: 'triangle' });
-  }
-
-  coin(tier: number): void {
-    const f = NOTES[Math.min(tier, NOTES.length - 1)];
-    this.tone(f, 0.35, { gain: 0.12, type: 'triangle' });
-    this.tone(f * 1.5, 0.45, { gain: 0.07, delay: 0.05 });
-    if (tier >= 3) for (let i = 0; i < 4; i++) this.tone(f * [1, 1.25, 1.5, 2][i], 0.5, { gain: 0.08, delay: 0.08 * i + 0.1 });
-  }
-
-  sonar(): void {
-    this.tone(1250, 1.4, { glide: 1150, gain: 0.22 });
-    this.tone(1250, 1.2, { glide: 1150, gain: 0.08, delay: 0.42 });
-    this.tone(1250, 1.0, { glide: 1150, gain: 0.035, delay: 0.84 });
-  }
-
-  purchase(legendary: boolean): void {
-    const base = legendary ? 392 : 523.25;
-    [1, 1.25, 1.5, 2].forEach((m, i) => this.tone(base * m, 0.4, { gain: 0.1, delay: i * 0.07, type: 'triangle' }));
-    if (legendary) [1, 1.26, 1.5, 1.89, 2.52].forEach((m, i) => this.tone(base * m * 2, 1.2, { gain: 0.06, delay: 0.35 + i * 0.09 }));
-  }
-
-  tierUp(): void {
-    [261.63, 329.63, 392, 523.25].forEach((f) => this.tone(f, 2.2, { gain: 0.07, attack: 0.4 }));
-  }
-
-  veilfin(): void {
-    this.tone(1800, 2.5, { glide: 900, gain: 0.05, attack: 0.6 });
-    this.tone(2400, 2.2, { glide: 1300, gain: 0.03, attack: 0.8, delay: 0.3 });
-  }
-
-  empty(): void {
-    this.tone(110, 0.25, { glide: 70, gain: 0.18, type: 'square' });
+  /** Soft harmonic swell played when crossing into a new biome. */
+  biomeChime(droneHz = this.currentDroneHz, firstVisit = false): void {
+    const base = droneHz * 4;
+    const ratios = firstVisit ? [1, 1.25, 1.5, 2] : [1, 1.5];
+    ratios.forEach((m, i) => {
+      this.tone(base * m, firstVisit ? 2.4 : 1.7, {
+        gain: firstVisit ? 0.065 : 0.042,
+        attack: 0.28,
+        delay: i * 0.14,
+      });
+    });
   }
 
   click(): void {
